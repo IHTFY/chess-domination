@@ -215,10 +215,10 @@ function clearScreenAd(screen) {
   freshBox(screen.querySelector('.ad-box'));
 }
 
-// The player's first tap or key press, including one that skipped the installed app's launch.
+// The player's first tap, key press, or screen-reader click, including one that skipped the installed app's launch.
 const firstInput = new Promise(resolve => {
   if (window.launchSkipped) resolve();
-  for (const type of ['pointerdown', 'keydown']) addEventListener(type, resolve, { once: true, capture: true });
+  for (const type of ['pointerdown', 'keydown', 'click']) addEventListener(type, resolve, { once: true, capture: true });
 });
 
 let playBox = null;

@@ -290,6 +290,21 @@ test('a key that skips the launch still counts as the first input, which starts 
   await expect.poll(() => page.evaluate(() => window.__shown), { timeout: 10000 }).toEqual(['300x600']);
 });
 
+test('a lone click that skips the launch still counts as the first input, which starts the ad beside the board', async ({ page }) => {
+  await page.route('https://ihtfy.com/ads/v1.js', route => route.fulfill({
+    contentType: 'text/javascript',
+    body: 'window.ihtfyAds = { show(box) { (window.__shown ??= []).push(box.dataset.adSize); } };',
+  }));
+  await page.setViewportSize({ width: 1920, height: 850 });
+  await page.addInitScript(installed);
+  await page.addInitScript(slow);
+  await page.goto('/');
+  await page.waitForFunction(() => document.getElementById('launch-grid')?.getAnimations().length > 0);
+  await page.locator('#soundSwitch').evaluate(target => target.dispatchEvent(new PointerEvent('click', { bubbles: true, cancelable: true, detail: 0, pointerType: '' })));
+  await expect(page.locator('#launch')).toHaveCount(0, { timeout: 5000 });
+  await expect.poll(() => page.evaluate(() => window.__shown), { timeout: 10000 }).toEqual(['300x600']);
+});
+
 test('a key that skips the launch before the game script loads still starts the ad beside the board', async ({ page }) => {
   await page.route('https://ihtfy.com/ads/v1.js', route => route.fulfill({
     contentType: 'text/javascript',
