@@ -136,8 +136,8 @@
             if (released) setTimeout(drop, 1000);
           }, options);
         };
-        // While the copy shows, a tap or key only skips it: nothing behind it reacts. Other listeners on window
-        // itself still run, such as the game's wait for a first input, which starts the ad beside the board.
+        // While the copy shows, a tap, key, or click only skips it: nothing behind it reacts. Other listeners on
+        // window itself still run, such as the game's wait for a first input, which starts the ad beside the board.
         const swallow = (event) => {
           event.preventDefault();
           event.stopPropagation();
@@ -160,6 +160,8 @@
         };
         addEventListener('pointerdown', swallow, { capture: true, signal: exit.signal });
         addEventListener('keydown', swallow, { capture: true, signal: exit.signal });
+        // A screen reader activates a control with a click alone.
+        addEventListener('click', swallow, { capture: true, signal: exit.signal });
         // With a blocking touch listener in place when a finger lands, Chromium sends its touchstart as
         // cancelable, so the guard can still cancel it after the skip has ended the launch.
         addEventListener('touchstart', (event) => event.preventDefault(), { capture: true, passive: false, signal: exit.signal });

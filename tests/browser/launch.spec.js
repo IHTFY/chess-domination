@@ -261,6 +261,20 @@ test('where clicks carry no pointer id, another pointer\'s click after a skippin
   await expect(page.locator('#soundSwitch')).not.toHaveAttribute('aria-pressed', sound);
 });
 
+test('a lone click during the launch only skips it', async ({ page }) => {
+  await page.addInitScript(installed);
+  await page.addInitScript(slow);
+  await page.goto('/');
+  await page.waitForFunction(() => document.getElementById('launch-grid')?.getAnimations().length > 0);
+  const sound = await page.locator('#soundSwitch').getAttribute('aria-pressed');
+  // A screen reader activates a control with a click alone, with no press before it.
+  await page.locator('#soundSwitch').evaluate(target => target.dispatchEvent(new PointerEvent('click', { bubbles: true, cancelable: true, detail: 0, pointerType: '' })));
+  await expect(page.locator('#launch')).toHaveCount(0, { timeout: 5000 });
+  await expect(page.locator('#soundSwitch')).toHaveAttribute('aria-pressed', sound);
+  await page.locator('#soundSwitch').click();
+  await expect(page.locator('#soundSwitch')).not.toHaveAttribute('aria-pressed', sound);
+});
+
 test('a key that skips the launch still counts as the first input, which starts the ad beside the board', async ({ page }) => {
   await page.route('https://ihtfy.com/ads/v1.js', route => route.fulfill({
     contentType: 'text/javascript',
