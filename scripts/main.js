@@ -734,7 +734,8 @@ $('cancelReset').addEventListener('click', () => $('resetConfirm').close());
 $('confirmReset').addEventListener('click', () => {
   $('resetConfirm').close();
   withScoresLock(() => {
-    scores = structuredClone(defaultScores);
+    const resets = Math.max(scores.resets, readScores().resets) + 1;
+    scores = { ...structuredClone(defaultScores), resets };
     writeStored('scores', JSON.stringify(scores));
     renderScores(board.position);
   });
@@ -748,6 +749,12 @@ $('confirmReset').addEventListener('click', () => {
 addEventListener('storage', event => {
   if (event.key !== 'scores' && event.key !== null) return;
   scores = readScores();
+  renderScores(board.position);
+});
+// A tab restored from the page cache missed any storage events while it was away.
+addEventListener('pageshow', event => {
+  if (!event.persisted) return;
+  scores = mergeScores(scores, readScores());
   renderScores(board.position);
 });
 for (const [id, occupied] of [['coverage-demo', [[1, 2]]], ['safe-demo', [[0, 3], [2, 0]]]]) {
