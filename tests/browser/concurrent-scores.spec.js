@@ -76,6 +76,41 @@ for (const resetFirst of [false, true]) {
   });
 }
 
+for (const restored of [false, true]) {
+  test(`a tab that missed a reset ${restored ? 'and came back from the page cache ' : ''}does not bring cleared records back`, async ({ context, baseURL }) => {
+    await context.route('**/*', route => new URL(route.request().url()).origin === baseURL ? route.continue() : route.abort());
+    const stale = await context.newPage();
+    const other = await context.newPage();
+    // The stale tab never hears about the reset, as when its storage event is late or it sat in the page cache.
+    await stale.addInitScript(() => addEventListener('storage', event => event.stopImmediatePropagation(), true));
+    for (const page of [stale, other]) {
+      await page.goto('/');
+      await page.waitForFunction(() => document.querySelector('#board')?.sparePieces && localStorage.getItem('scores'));
+    }
+    await stale.evaluate(() => document.querySelector('#board').setPosition({ a1: 'wQ', b3: 'wQ', c5: 'wQ' }, false));
+    await expect.poll(() => stale.evaluate(() => JSON.parse(localStorage.getItem('scores')).MAX.Q.pb)).toBe(3);
+    await other.click('#statsBtn');
+    await other.click('#resetBtn');
+    await other.click('#confirmReset');
+    await expect.poll(() => other.evaluate(() => JSON.parse(localStorage.getItem('scores')).MAX.Q.pb)).toBe(0);
+    if (restored) {
+      await stale.evaluate(() => dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+      await stale.click('#statsBtn');
+      await expect(stale.locator('#queenBest')).toHaveText('–');
+      await stale.keyboard.press('Escape');
+    }
+    // Any board change saves; a valid rook board also records a new best after the reset.
+    await stale.evaluate(() => document.querySelector('#board').setPosition({ a1: 'wR' }, false));
+    await expect.poll(() => stale.evaluate(() => {
+      const saved = JSON.parse(localStorage.getItem('scores'));
+      return { queen: saved.MAX.Q.pb, rook: saved.MAX.R.pb };
+    })).toEqual({ queen: 0, rook: 1 });
+    await stale.click('#statsBtn');
+    await expect(stale.locator('#queenBest')).toHaveText('–');
+    await expect(stale.locator('#rookBest')).toHaveText('1');
+  });
+}
+
 for (const locks of ['unavailable', 'blocked']) {
   test(`scores still save and reset when the lock API is ${locks}`, async ({ page, context, baseURL }) => {
     const errors = [];

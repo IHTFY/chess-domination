@@ -88,3 +88,27 @@ test('merging two score sets keeps the better best for every piece and mode', ()
   assert.equal(a.MAX.Q.pb, 5);
   assert.equal(b.MAX.Q.pb, 7);
 });
+
+test('a score set from before a later reset gives way to the reset one', () => {
+  const stale = structuredClone(defaultScores);
+  stale.MAX.Q.pb = 7;
+  stale.MIN.N.pb = 20;
+  const cleared = structuredClone(defaultScores);
+  cleared.resets = 1;
+  cleared.MAX.R.pb = 2;
+  assert.deepEqual(mergeScores(stale, cleared), cleared);
+  assert.deepEqual(mergeScores(cleared, stale), cleared);
+  const merged = mergeScores(stale, cleared);
+  merged.MAX.R.pb = 5;
+  assert.equal(cleared.MAX.R.pb, 2);
+});
+
+test('the saved reset count survives a reload and bad counts read as none', () => {
+  storage({ scores: JSON.stringify({ resets: 3, MAX: { Q: { pb: 7 } } }) });
+  assert.equal(readScores().resets, 3);
+  assert.equal(readScores().MAX.Q.pb, 7);
+  for (const resets of [-1, 1.5, '2', null, 2 ** 53]) {
+    storage({ scores: JSON.stringify({ resets }) });
+    assert.equal(readScores().resets, 0);
+  }
+});

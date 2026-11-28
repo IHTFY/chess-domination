@@ -1,4 +1,6 @@
 export const defaultScores = {
+  // Counts the times the scores were cleared, so a tab that missed a clear doesn't save old records again.
+  'resets': 0,
   'MAX': {
     'K': { 'pb': 0, 'wr': 16 },
     'Q': { 'pb': 0, 'wr': 8 },
@@ -63,11 +65,14 @@ export const readScores = () => {
       if (valid) scores[mode][piece].pb = pb;
     }
   }
+  if (Number.isSafeInteger(saved?.resets) && saved.resets > 0) scores.resets = saved.resets;
   return scores;
 };
 
 // Another tab may have saved a record since this one loaded, so keep the better best for each piece.
+// A tab that missed a reset has the lower reset count, and its records are from before that reset.
 export const mergeScores = (a, b) => {
+  if (a.resets !== b.resets) return structuredClone(a.resets > b.resets ? a : b);
   const merged = structuredClone(a);
   for (const mode of ['MAX', 'MIN']) {
     const better = mode === 'MAX' ? Math.max : Math.min;
