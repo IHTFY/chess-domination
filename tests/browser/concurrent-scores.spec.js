@@ -411,3 +411,38 @@ test('a best this tab could not write survives another tab saving the same gener
   await expect(failing.locator('#queenBest')).toHaveText('1');
   await expect(failing.locator('#rookBest')).toHaveText('1');
 });
+
+test('a tab holding an older save without an id takes a save made after a clear it missed', async ({ context, baseURL }) => {
+  await context.route('**/*', route => new URL(route.request().url()).origin === baseURL ? route.continue() : route.abort());
+  const fresh = await context.newPage();
+  await fresh.goto('/');
+  await fresh.waitForFunction(() => document.querySelector('#board')?.sparePieces && localStorage.getItem('scores'));
+  // A save from the release before generation ids, which the stale tab can't upgrade because its writes fail.
+  await fresh.evaluate(() => localStorage.setItem('scores', JSON.stringify({ MAX: { Q: { pb: 2 } } })));
+  const stale = await context.newPage();
+  await stale.addInitScript(() => {
+    addEventListener('storage', event => { if (window.missEvents) event.stopImmediatePropagation(); }, true);
+    const setItem = Storage.prototype.setItem;
+    window.restoreSetItem = () => { Storage.prototype.setItem = setItem; };
+    Storage.prototype.setItem = function (key, value) {
+      if (key === 'scores') throw new DOMException('Storage full', 'QuotaExceededError');
+      return setItem.call(this, key, value);
+    };
+  });
+  await stale.goto('/');
+  await stale.waitForFunction(() => document.querySelector('#board')?.sparePieces);
+  await expect(stale.locator('#queenBest')).toHaveText('2');
+  await stale.evaluate(() => { window.restoreSetItem(); window.missEvents = true; });
+  await fresh.evaluate(() => localStorage.clear());
+  await fresh.reload();
+  await fresh.waitForFunction(() => document.querySelector('#board')?.sparePieces && JSON.parse(localStorage.getItem('scores'))?.generation);
+  await stale.evaluate(() => { window.missEvents = false; });
+  await fresh.evaluate(() => document.querySelector('#board').setPosition({ a1: 'wR' }, false));
+  await expect(stale.locator('#rookBest')).toHaveText('1');
+  await stale.evaluate(() => document.querySelector('#board').setPosition({ a1: 'wB' }, false));
+  await expect.poll(() => stale.evaluate(() => JSON.parse(localStorage.getItem('scores')).MAX.B.pb)).toBe(1);
+  expect(await stale.evaluate(() => {
+    const saved = JSON.parse(localStorage.getItem('scores'));
+    return { queen: saved.MAX.Q.pb, rook: saved.MAX.R.pb };
+  })).toEqual({ queen: 0, rook: 1 });
+});

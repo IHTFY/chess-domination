@@ -767,11 +767,12 @@ $('confirmReset').addEventListener('click', () => {
   }
 });
 // Another tab saved, reset, or cleared the scores: show them here, so a stale copy doesn't bring old records back.
-// A save from the same generation is merged, keeping a best this tab could not write.
+// A save carrying this tab's own generation id is merged, keeping a best this tab could not write. Anything
+// else replaces the scores: without an id this tab can't tell a newer save from one made after a clear.
 addEventListener('storage', event => {
   if (event.key !== 'scores' && event.key !== null) return;
   const stored = readNewerScores();
-  if (stored) scores = event.newValue === null ? stored : mergeScores(scores, stored);
+  if (stored) scores = scores.generation && scores.generation === stored.generation ? mergeScores(scores, stored) : stored;
   renderScores(board.position);
 });
 // A tab restored from the page cache missed any storage events while it was away.
