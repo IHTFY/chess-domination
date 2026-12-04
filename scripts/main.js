@@ -766,10 +766,12 @@ $('confirmReset').addEventListener('click', () => {
     playSound(beeps, finishResetSound);
   }
 });
-// Another tab saved or reset the scores: show them here, so a stale copy doesn't bring old records back.
+// Another tab saved, reset, or cleared the scores: show them here, so a stale copy doesn't bring old records back.
+// A save from the same generation is merged, keeping a best this tab could not write.
 addEventListener('storage', event => {
   if (event.key !== 'scores' && event.key !== null) return;
-  scores = readNewerScores() ?? scores;
+  const stored = readNewerScores();
+  if (stored) scores = event.newValue === null ? stored : mergeScores(scores, stored);
   renderScores(board.position);
 });
 // A tab restored from the page cache missed any storage events while it was away.

@@ -388,3 +388,26 @@ test('bests earned after storage reads start failing stay in memory', async ({ p
   await expect(page.locator('#knightBest')).toHaveText('2');
   await expect(page.locator('#rookBest')).toHaveText('1');
 });
+
+test('a best this tab could not write survives another tab saving the same generation', async ({ context, baseURL }) => {
+  await context.route('**/*', route => new URL(route.request().url()).origin === baseURL ? route.continue() : route.abort());
+  const other = await context.newPage();
+  await other.goto('/');
+  await other.waitForFunction(() => document.querySelector('#board')?.sparePieces && JSON.parse(localStorage.getItem('scores'))?.generation);
+  const failing = await context.newPage();
+  await failing.addInitScript(() => {
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === 'scores') throw new DOMException('Storage full', 'QuotaExceededError');
+      return setItem.call(this, key, value);
+    };
+  });
+  await failing.goto('/');
+  await failing.waitForFunction(() => document.querySelector('#board')?.sparePieces);
+  await failing.evaluate(() => document.querySelector('#board').setPosition({ a1: 'wR' }, false));
+  await expect(failing.locator('#rookBest')).toHaveText('1');
+  await other.evaluate(() => document.querySelector('#board').setPosition({ a1: 'wQ' }, false));
+  await expect.poll(() => other.evaluate(() => JSON.parse(localStorage.getItem('scores')).MAX.Q.pb)).toBe(1);
+  await expect(failing.locator('#queenBest')).toHaveText('1');
+  await expect(failing.locator('#rookBest')).toHaveText('1');
+});
