@@ -1,6 +1,6 @@
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { defaultScores, mergeScores, readScores, readMode, readBoolean, writeStored } from '../scripts/storage.js';
+import { defaultScores, mergeScores, newGeneration, readScores, readMode, readBoolean, writeStored } from '../scripts/storage.js';
 
 const originalStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
 afterEach(() => {
@@ -61,13 +61,17 @@ test('blocked storage and failed writes do not prevent playing', () => {
     configurable: true,
     get() { throw new Error('Storage blocked'); },
   });
-  assert.deepEqual(readScores(), defaultScores);
+  // Unreadable storage is not the same as no saved scores, so the tab keeps its own.
+  assert.equal(readScores(), null);
   assert.equal(readMode(), 'MAX');
   assert.equal(readBoolean('soundMode'), true);
-  assert.doesNotThrow(() => writeStored('scores', '{}'));
+  assert.equal(writeStored('scores', '{}'), false);
   storage();
+  assert.equal(writeStored('scores', '{}'), true);
   globalThis.localStorage.setItem = () => { throw new Error('Quota exceeded'); };
-  assert.doesNotThrow(() => writeStored('scores', '{}'));
+  assert.equal(writeStored('scores', '{}'), false);
+  globalThis.localStorage.getItem = () => { throw new Error('Storage blocked'); };
+  assert.equal(readScores(), null);
 });
 
 test('merging two score sets keeps the better best for every piece and mode', () => {
@@ -89,7 +93,7 @@ test('merging two score sets keeps the better best for every piece and mode', ()
   assert.equal(b.MAX.Q.pb, 7);
 });
 
-test('a score set from before a later reset gives way to the reset one', () => {
+test('a score set from before a later reset gives way to the stored reset one', () => {
   const stale = structuredClone(defaultScores);
   stale.MAX.Q.pb = 7;
   stale.MIN.N.pb = 20;
@@ -97,10 +101,46 @@ test('a score set from before a later reset gives way to the reset one', () => {
   cleared.resets = 1;
   cleared.MAX.R.pb = 2;
   assert.deepEqual(mergeScores(stale, cleared), cleared);
-  assert.deepEqual(mergeScores(cleared, stale), cleared);
   const merged = mergeScores(stale, cleared);
   merged.MAX.R.pb = 5;
   assert.equal(cleared.MAX.R.pb, 2);
+});
+
+test('stored scores from after site data was cleared win over a tab holding a higher reset count', () => {
+  const stale = structuredClone(defaultScores);
+  stale.resets = 1;
+  stale.generation = 'old';
+  stale.MAX.Q.pb = 7;
+  const restarted = structuredClone(defaultScores);
+  restarted.MAX.R.pb = 1;
+  assert.deepEqual(mergeScores(stale, restarted), restarted);
+  restarted.generation = 'new';
+  assert.deepEqual(mergeScores(stale, restarted), restarted);
+});
+
+test('the generation id decides when both sides have one, and the reset count otherwise', () => {
+  const current = structuredClone(defaultScores);
+  current.resets = 1;
+  current.generation = 'a';
+  current.MAX.Q.pb = 7;
+  const stored = structuredClone(defaultScores);
+  stored.resets = 1;
+  stored.generation = 'b';
+  stored.MAX.R.pb = 2;
+  // Same count, different ids: storage was cleared and reset again while this tab was away.
+  assert.deepEqual(mergeScores(current, stored), stored);
+  stored.generation = 'a';
+  const both = structuredClone(stored);
+  both.MAX.Q.pb = 7;
+  assert.deepEqual(mergeScores(current, stored), both);
+  // The previous release saves without an id; a tab that has not saved yet has none.
+  stored.generation = null;
+  assert.deepEqual(mergeScores(current, stored), { ...both, generation: 'a' });
+  stored.generation = 'a';
+  assert.deepEqual(mergeScores({ ...current, generation: null }, stored), both);
+  stored.generation = null;
+  stored.resets = 2;
+  assert.deepEqual(mergeScores(current, stored), stored);
 });
 
 test('the saved reset count survives a reload and bad counts read as none', () => {
@@ -111,4 +151,15 @@ test('the saved reset count survives a reload and bad counts read as none', () =
     storage({ scores: JSON.stringify({ resets }) });
     assert.equal(readScores().resets, 0);
   }
+});
+
+test('the saved generation id survives a reload and bad ids read as none', () => {
+  storage({ scores: JSON.stringify({ resets: 1, generation: 'k3x9' }) });
+  assert.equal(readScores().generation, 'k3x9');
+  for (const generation of ['', 5, null, {}, ['a']]) {
+    storage({ scores: JSON.stringify({ generation }) });
+    assert.equal(readScores().generation, null);
+  }
+  assert.notEqual(newGeneration(), newGeneration());
+  assert.match(newGeneration(), /^[0-9a-z]+$/);
 });

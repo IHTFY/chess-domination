@@ -566,7 +566,10 @@ test('an example position never records a personal best', async ({ page }) => {
       await expect(page.locator('#exampleBtn')).toBeEnabled();
     }
   }
-  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('scores')))).toEqual(await page.evaluate(async () => (await import('/scripts/storage.js')).defaultScores));
+  // Saving gives the scores a random generation id; every record must still be the default.
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('scores')));
+  expect(saved.generation).toEqual(expect.any(String));
+  expect({ ...saved, generation: null }).toEqual(await page.evaluate(async () => (await import('/scripts/storage.js')).defaultScores));
 });
 
 test('rebuilding an example by hand after clearing the board records the best', async ({ page }) => {

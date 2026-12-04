@@ -12,7 +12,7 @@ test('simultaneous score writes from two tabs preserve both records', async ({ c
   // Pause the first renderer after its storage read and before its storage write.
   // The second renderer can continue, as it can in a real two-tab race.
   const source = readFileSync(new URL('../../scripts/main.js', import.meta.url), 'utf8');
-  const lineNumber = source.split('\n').findIndex(line => line.includes("writeStored('scores', JSON.stringify(scores))"));
+  const lineNumber = source.split('\n').findIndex(line => line.includes("writeStored('scores', JSON.stringify({ ...scores, generation }))"));
   expect(lineNumber).toBeGreaterThan(0);
   const debuggerSession = await context.newCDPSession(first);
   await debuggerSession.send('Debugger.enable');
@@ -189,4 +189,260 @@ test('an error inside a locked change is reported without running the change aga
     }
   });
   expect(result).toEqual({ calls: 1, name: 'SecurityError', message: 'Change failed' });
+});
+
+// A suspended tab misses storage events, and clearing site data starts the stored scores over.
+for (const [resetBefore, restored] of [[true, true], [true, false], [false, false]]) {
+  test(`a tab that missed a clear of site data${resetBefore ? ' after a reset' : ''}${restored ? ' and came back from the page cache' : ''} keeps the records earned since`, async ({ context, baseURL }) => {
+    await context.route('**/*', route => new URL(route.request().url()).origin === baseURL ? route.continue() : route.abort());
+    const stale = await context.newPage();
+    const fresh = await context.newPage();
+    await stale.addInitScript(() => addEventListener('storage', event => event.stopImmediatePropagation(), true));
+    await stale.goto('/');
+    await stale.waitForFunction(() => document.querySelector('#board')?.sparePieces && localStorage.getItem('scores'));
+    if (resetBefore) {
+      await stale.click('#statsBtn');
+      await stale.click('#resetBtn');
+      await stale.click('#confirmReset');
+      await stale.keyboard.press('Escape');
+    }
+    await stale.evaluate(() => document.querySelector('#board').setPosition({ a1: 'wQ', b3: 'wQ', c5: 'wQ' }, false));
+    await expect.poll(() => stale.evaluate(() => JSON.parse(localStorage.getItem('scores')).MAX.Q.pb)).toBe(3);
+    await fresh.goto('/');
+    await fresh.evaluate(() => localStorage.clear());
+    await fresh.reload();
+    await fresh.waitForFunction(() => document.querySelector('#board')?.sparePieces && localStorage.getItem('scores'));
+    await fresh.evaluate(() => document.querySelector('#board').setPosition({ a1: 'wR' }, false));
+    await expect.poll(() => fresh.evaluate(() => JSON.parse(localStorage.getItem('scores')).MAX.R.pb)).toBe(1);
+    if (restored) await stale.evaluate(() => dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+    await stale.evaluate(() => document.querySelector('#board').setPosition({}, false));
+    await stale.evaluate(() => navigator.locks.request('chess-domination-scores', () => {}));
+    await fresh.reload();
+    await fresh.click('#statsBtn');
+    await expect(fresh.locator('#rookBest')).toHaveText('1');
+    await expect(fresh.locator('#queenBest')).toHaveText('–');
+  });
+}
+
+test('a reset this tab could not write stays in place when the next save succeeds', async ({ page, context, baseURL }) => {
+  await context.route('**/*', route => new URL(route.request().url()).origin === baseURL ? route.continue() : route.abort());
+  await page.goto('/');
+  await page.waitForFunction(() => document.querySelector('#board')?.sparePieces && localStorage.getItem('scores'));
+  await page.evaluate(() => document.querySelector('#board').setPosition({ a1: 'wQ', b3: 'wQ', c5: 'wQ' }, false));
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('scores')).MAX.Q.pb)).toBe(3);
+  await page.evaluate(() => {
+    const setItem = Storage.prototype.setItem;
+    window.restoreSetItem = () => { Storage.prototype.setItem = setItem; };
+    Storage.prototype.setItem = function (key, value) {
+      if (key === 'scores') throw new DOMException('Storage full', 'QuotaExceededError');
+      return setItem.call(this, key, value);
+    };
+  });
+  await page.click('#statsBtn');
+  await page.click('#resetBtn');
+  await page.click('#confirmReset');
+  await expect(page.locator('#queenBest')).toHaveText('–');
+  await page.keyboard.press('Escape');
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('scores')).MAX.Q.pb)).toBe(3);
+  await page.evaluate(() => {
+    window.restoreSetItem();
+    document.querySelector('#board').setPosition({ a1: 'wR' }, false);
+  });
+  await expect.poll(() => page.evaluate(() => {
+    const saved = JSON.parse(localStorage.getItem('scores'));
+    return { queen: saved.MAX.Q.pb, rook: saved.MAX.R.pb };
+  })).toEqual({ queen: 0, rook: 1 });
+});
+
+const failScoreWrites = page => page.evaluate(() => {
+  const setItem = Storage.prototype.setItem;
+  window.restoreSetItem = () => { Storage.prototype.setItem = setItem; };
+  Storage.prototype.setItem = function (key, value) {
+    if (key === 'scores') throw new DOMException('Storage full', 'QuotaExceededError');
+    return setItem.call(this, key, value);
+  };
+});
+
+test('a reset this tab could not write gives way to a reset another tab saved while it was away', async ({ context, baseURL }) => {
+  await context.route('**/*', route => new URL(route.request().url()).origin === baseURL ? route.continue() : route.abort());
+  const stale = await context.newPage();
+  const other = await context.newPage();
+  await stale.addInitScript(() => addEventListener('storage', event => event.stopImmediatePropagation(), true));
+  await stale.goto('/');
+  await stale.waitForFunction(() => document.querySelector('#board')?.sparePieces && localStorage.getItem('scores'));
+  await stale.evaluate(() => document.querySelector('#board').setPosition({ a1: 'wQ', b3: 'wQ', c5: 'wQ' }, false));
+  await expect.poll(() => stale.evaluate(() => JSON.parse(localStorage.getItem('scores')).MAX.Q.pb)).toBe(3);
+  await failScoreWrites(stale);
+  await stale.click('#statsBtn');
+  await stale.click('#resetBtn');
+  await stale.click('#confirmReset');
+  await expect(stale.locator('#queenBest')).toHaveText('–');
+  await stale.keyboard.press('Escape');
+  await other.goto('/');
+  await other.waitForFunction(() => document.querySelector('#board')?.sparePieces && localStorage.getItem('scores'));
+  await other.click('#statsBtn');
+  await other.click('#resetBtn');
+  await other.click('#confirmReset');
+  await other.keyboard.press('Escape');
+  await other.evaluate(() => document.querySelector('#board').setPosition({ a1: 'wR' }, false));
+  await expect.poll(() => other.evaluate(() => JSON.parse(localStorage.getItem('scores')).MAX.R.pb)).toBe(1);
+  await stale.evaluate(() => {
+    window.restoreSetItem();
+    dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+    document.querySelector('#board').setPosition({}, false);
+    return navigator.locks.request('chess-domination-scores', () => {});
+  });
+  expect(await stale.evaluate(() => JSON.parse(localStorage.getItem('scores')).MAX.R.pb)).toBe(1);
+  await stale.click('#statsBtn');
+  await expect(stale.locator('#rookBest')).toHaveText('1');
+});
+
+test('a save from before a reset this tab could not write does not undo it', async ({ context, baseURL }) => {
+  await context.route('**/*', route => new URL(route.request().url()).origin === baseURL ? route.continue() : route.abort());
+  const resetting = await context.newPage();
+  const other = await context.newPage();
+  for (const page of [resetting, other]) {
+    await page.goto('/');
+    await page.waitForFunction(() => document.querySelector('#board')?.sparePieces && localStorage.getItem('scores'));
+  }
+  await resetting.evaluate(() => document.querySelector('#board').setPosition({ a1: 'wQ', b3: 'wQ', c5: 'wQ' }, false));
+  await expect.poll(() => resetting.evaluate(() => JSON.parse(localStorage.getItem('scores')).MAX.Q.pb)).toBe(3);
+  await failScoreWrites(resetting);
+  await resetting.click('#statsBtn');
+  await resetting.click('#resetBtn');
+  await resetting.click('#confirmReset');
+  await expect(resetting.locator('#queenBest')).toHaveText('–');
+  await resetting.evaluate(() => {
+    window.nextStorageEvent = new Promise(resolve => addEventListener('storage', resolve, { once: true }));
+  });
+  // The other tab still holds the scores from before the reset and saves them.
+  await other.evaluate(() => document.querySelector('#board').setPosition({ a1: 'wN', a2: 'wN' }, false));
+  await resetting.evaluate(() => window.nextStorageEvent);
+  await expect(resetting.locator('#queenBest')).toHaveText('–');
+  await resetting.keyboard.press('Escape');
+  await resetting.evaluate(() => {
+    window.restoreSetItem();
+    document.querySelector('#board').setPosition({ a1: 'wR' }, false);
+    return navigator.locks.request('chess-domination-scores', () => {});
+  });
+  expect(await resetting.evaluate(() => {
+    const saved = JSON.parse(localStorage.getItem('scores'));
+    return { queen: saved.MAX.Q.pb, rook: saved.MAX.R.pb };
+  })).toEqual({ queen: 0, rook: 1 });
+});
+
+test('a best earned while writes fail survives another tab upgrading the same older save', async ({ context, baseURL }) => {
+  await context.route('**/*', route => new URL(route.request().url()).origin === baseURL ? route.continue() : route.abort());
+  const failing = await context.newPage();
+  const other = await context.newPage();
+  // A save from the release before generation ids, in a tab that can't write and misses storage events.
+  await failing.addInitScript(() => {
+    if (!localStorage.getItem('scores')) localStorage.setItem('scores', JSON.stringify({ resets: 1, MAX: { Q: { pb: 2 } } }));
+    addEventListener('storage', event => event.stopImmediatePropagation(), true);
+    const setItem = Storage.prototype.setItem;
+    window.restoreSetItem = () => { Storage.prototype.setItem = setItem; };
+    Storage.prototype.setItem = function (key, value) {
+      if (key === 'scores') throw new DOMException('Storage full', 'QuotaExceededError');
+      return setItem.call(this, key, value);
+    };
+  });
+  await failing.goto('/');
+  await failing.waitForFunction(() => document.querySelector('#board')?.sparePieces);
+  await failing.evaluate(() => document.querySelector('#board').setPosition({ a1: 'wR' }, false));
+  await expect(failing.locator('#rookBest')).toHaveText('1');
+  expect(await failing.evaluate(() => JSON.parse(localStorage.getItem('scores')).generation)).toBeUndefined();
+  await other.goto('/');
+  await other.waitForFunction(() => document.querySelector('#board')?.sparePieces && JSON.parse(localStorage.getItem('scores')).generation);
+  await failing.evaluate(() => {
+    window.restoreSetItem();
+    document.querySelector('#board').setPosition({}, false);
+    return navigator.locks.request('chess-domination-scores', () => {});
+  });
+  expect(await failing.evaluate(() => {
+    const saved = JSON.parse(localStorage.getItem('scores'));
+    return { queen: saved.MAX.Q.pb, rook: saved.MAX.R.pb };
+  })).toEqual({ queen: 2, rook: 1 });
+});
+
+test('bests earned after storage reads start failing stay in memory', async ({ page, context, baseURL }) => {
+  await context.route('**/*', route => new URL(route.request().url()).origin === baseURL ? route.continue() : route.abort());
+  await page.goto('/');
+  await page.waitForFunction(() => document.querySelector('#board')?.sparePieces && localStorage.getItem('scores'));
+  await page.evaluate(() => document.querySelector('#board').setPosition({ a1: 'wQ' }, false));
+  await page.click('#statsBtn');
+  await page.click('#resetBtn');
+  await page.click('#confirmReset');
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => document.querySelector('#board').setPosition({ a1: 'wR' }, false));
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('scores')).MAX.R.pb)).toBe(1);
+  await page.evaluate(() => {
+    const getItem = Storage.prototype.getItem;
+    Storage.prototype.getItem = function (key) {
+      if (key === 'scores') throw new DOMException('Storage blocked', 'SecurityError');
+      return getItem.call(this, key);
+    };
+    document.querySelector('#board').setPosition({ a1: 'wN', a2: 'wN' }, false);
+    return navigator.locks.request('chess-domination-scores', () => {});
+  });
+  await page.click('#statsBtn');
+  await expect(page.locator('#knightBest')).toHaveText('2');
+  await expect(page.locator('#rookBest')).toHaveText('1');
+});
+
+test('a best this tab could not write survives another tab saving the same generation', async ({ context, baseURL }) => {
+  await context.route('**/*', route => new URL(route.request().url()).origin === baseURL ? route.continue() : route.abort());
+  const other = await context.newPage();
+  await other.goto('/');
+  await other.waitForFunction(() => document.querySelector('#board')?.sparePieces && JSON.parse(localStorage.getItem('scores'))?.generation);
+  const failing = await context.newPage();
+  await failing.addInitScript(() => {
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === 'scores') throw new DOMException('Storage full', 'QuotaExceededError');
+      return setItem.call(this, key, value);
+    };
+  });
+  await failing.goto('/');
+  await failing.waitForFunction(() => document.querySelector('#board')?.sparePieces);
+  await failing.evaluate(() => document.querySelector('#board').setPosition({ a1: 'wR' }, false));
+  await expect(failing.locator('#rookBest')).toHaveText('1');
+  await other.evaluate(() => document.querySelector('#board').setPosition({ a1: 'wQ' }, false));
+  await expect.poll(() => other.evaluate(() => JSON.parse(localStorage.getItem('scores')).MAX.Q.pb)).toBe(1);
+  await expect(failing.locator('#queenBest')).toHaveText('1');
+  await expect(failing.locator('#rookBest')).toHaveText('1');
+});
+
+test('a tab holding an older save without an id takes a save made after a clear it missed', async ({ context, baseURL }) => {
+  await context.route('**/*', route => new URL(route.request().url()).origin === baseURL ? route.continue() : route.abort());
+  const fresh = await context.newPage();
+  await fresh.goto('/');
+  await fresh.waitForFunction(() => document.querySelector('#board')?.sparePieces && localStorage.getItem('scores'));
+  // A save from the release before generation ids, which the stale tab can't upgrade because its writes fail.
+  await fresh.evaluate(() => localStorage.setItem('scores', JSON.stringify({ MAX: { Q: { pb: 2 } } })));
+  const stale = await context.newPage();
+  await stale.addInitScript(() => {
+    addEventListener('storage', event => { if (window.missEvents) event.stopImmediatePropagation(); }, true);
+    const setItem = Storage.prototype.setItem;
+    window.restoreSetItem = () => { Storage.prototype.setItem = setItem; };
+    Storage.prototype.setItem = function (key, value) {
+      if (key === 'scores') throw new DOMException('Storage full', 'QuotaExceededError');
+      return setItem.call(this, key, value);
+    };
+  });
+  await stale.goto('/');
+  await stale.waitForFunction(() => document.querySelector('#board')?.sparePieces);
+  await expect(stale.locator('#queenBest')).toHaveText('2');
+  await stale.evaluate(() => { window.restoreSetItem(); window.missEvents = true; });
+  await fresh.evaluate(() => localStorage.clear());
+  await fresh.reload();
+  await fresh.waitForFunction(() => document.querySelector('#board')?.sparePieces && JSON.parse(localStorage.getItem('scores'))?.generation);
+  await stale.evaluate(() => { window.missEvents = false; });
+  await fresh.evaluate(() => document.querySelector('#board').setPosition({ a1: 'wR' }, false));
+  await expect(stale.locator('#rookBest')).toHaveText('1');
+  await stale.evaluate(() => document.querySelector('#board').setPosition({ a1: 'wB' }, false));
+  await expect.poll(() => stale.evaluate(() => JSON.parse(localStorage.getItem('scores')).MAX.B.pb)).toBe(1);
+  expect(await stale.evaluate(() => {
+    const saved = JSON.parse(localStorage.getItem('scores'));
+    return { queen: saved.MAX.Q.pb, rook: saved.MAX.R.pb };
+  })).toEqual({ queen: 0, rook: 1 });
 });
