@@ -1,4 +1,4 @@
-import { defaultScores, mergeScores, newGeneration, readBoolean, readMode, readScores, withScoresLock, writeStored } from './storage.js';
+import { defaultScores, mergeScores, newGeneration, readBoolean, readMode, readScores, sameGeneration, withScoresLock, writeStored } from './storage.js';
 import { full, countPieces, isEmpty } from './utils.js';
 import { solve } from './solver.js';
 import { findIssues } from './findIssues.js';
@@ -309,9 +309,9 @@ const names = { K: 'King', Q: 'Queen', R: 'Rook', B: 'Bishop', N: 'Knight', P: '
 const pieces = Object.keys(names);
 let selected = 'Q';
 let gameMode = readMode();
-let scores = readScores();
-// A reset this tab could not write must not give way to the stored scores from before it.
-let unsavedReset = false;
+let scores = readScores() ?? structuredClone(defaultScores);
+// The stored scores a reset this tab could not write replaced. While storage still holds them, the reset stands.
+let resetBase = null;
 let sound = readBoolean('soundMode');
 let hints = readBoolean('hilight');
 let latestPosition = {};
@@ -467,9 +467,18 @@ function renderScores(pos) {
     ? '+ means extra pieces above the minimum.' : '− means missing pieces below the maximum.');
 }
 
-// Take in what other tabs saved. Merging rather than replacing keeps in-memory records when browser storage is unavailable.
+// Returns what other tabs saved, or null when there is nothing to take in: storage can't be read,
+// or it still holds the scores from before a reset this tab could not write.
+function readNewerScores() {
+  const stored = readScores();
+  if (!stored || resetBase && sameGeneration(resetBase, stored)) return null;
+  resetBase = null;
+  return stored;
+}
+
 function mergeStoredScores() {
-  if (!unsavedReset) scores = mergeScores(scores, readScores());
+  const stored = readNewerScores();
+  if (stored) scores = mergeScores(scores, stored);
 }
 
 function saveScores(record) {
@@ -479,8 +488,12 @@ function saveScores(record) {
       const { mode, piece, count } = record;
       scores[mode][piece].pb = Math[mode.toLowerCase()](scores[mode][piece].pb, count);
     }
-    scores.generation ??= newGeneration();
-    if (writeStored('scores', JSON.stringify(scores))) unsavedReset = false;
+    // Take on a new generation id only once it is in storage, so another tab can't pick a different one meanwhile.
+    const generation = scores.generation ?? newGeneration();
+    if (writeStored('scores', JSON.stringify({ ...scores, generation }))) {
+      scores.generation = generation;
+      resetBase = null;
+    }
     renderScores(board.position);
   });
 }
@@ -741,9 +754,10 @@ $('cancelReset').addEventListener('click', () => $('resetConfirm').close());
 $('confirmReset').addEventListener('click', () => {
   $('resetConfirm').close();
   withScoresLock(() => {
-    const resets = Math.max(scores.resets, readScores().resets) + 1;
+    const base = readScores() ?? resetBase ?? scores;
+    const resets = Math.max(scores.resets, base.resets) + 1;
     scores = { ...structuredClone(defaultScores), resets, generation: newGeneration() };
-    unsavedReset = !writeStored('scores', JSON.stringify(scores));
+    resetBase = writeStored('scores', JSON.stringify(scores)) ? null : base;
     renderScores(board.position);
   });
   if (sound) {
@@ -755,8 +769,7 @@ $('confirmReset').addEventListener('click', () => {
 // Another tab saved or reset the scores: show them here, so a stale copy doesn't bring old records back.
 addEventListener('storage', event => {
   if (event.key !== 'scores' && event.key !== null) return;
-  scores = readScores();
-  unsavedReset = false;
+  scores = readNewerScores() ?? scores;
   renderScores(board.position);
 });
 // A tab restored from the page cache missed any storage events while it was away.

@@ -41,13 +41,15 @@ export const writeStored = (key, value) => {
   }
 };
 
-const readJSON = key => {
+const parseJSON = text => {
   try {
-    return JSON.parse(readStored(key));
+    return JSON.parse(text);
   } catch {
     return null;
   }
 };
+
+const readJSON = key => parseJSON(readStored(key));
 
 export const readBoolean = (key, fallback = true) => {
   const value = readJSON(key);
@@ -56,8 +58,15 @@ export const readBoolean = (key, fallback = true) => {
 
 export const readMode = () => readStored('gameMode') === 'MIN' ? 'MIN' : 'MAX';
 
+// Returns null when storage can't be read, which differs from no saved scores (a clear of site data).
 export const readScores = () => {
-  const saved = readJSON('scores');
+  let text;
+  try {
+    text = localStorage.getItem('scores');
+  } catch {
+    return null;
+  }
+  const saved = parseJSON(text);
   const scores = structuredClone(defaultScores);
   for (const mode of ['MAX', 'MIN']) {
     for (const piece of Object.keys(scores[mode])) {
@@ -77,14 +86,16 @@ export const readScores = () => {
 
 export const newGeneration = () => Math.random().toString(36).slice(2);
 
+// The reset count tells generations apart when either side has no id yet.
+export const sameGeneration = (a, b) => a.generation && b.generation
+  ? a.generation === b.generation
+  : a.resets === b.resets;
+
 // Another tab may have saved a record since this one loaded, so keep the better best for each piece.
 // Storage holds the current generation: a tab holding another one missed a reset or a clear of site data,
-// so its records give way. The reset count tells generations apart when either side has no id yet.
+// so its records give way.
 export const mergeScores = (current, stored) => {
-  const sameGeneration = current.generation && stored.generation
-    ? current.generation === stored.generation
-    : current.resets === stored.resets;
-  if (!sameGeneration) return structuredClone(stored);
+  if (!sameGeneration(current, stored)) return structuredClone(stored);
   const merged = structuredClone(current);
   merged.generation ??= stored.generation;
   for (const mode of ['MAX', 'MIN']) {

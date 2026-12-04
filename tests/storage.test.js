@@ -61,7 +61,8 @@ test('blocked storage and failed writes do not prevent playing', () => {
     configurable: true,
     get() { throw new Error('Storage blocked'); },
   });
-  assert.deepEqual(readScores(), defaultScores);
+  // Unreadable storage is not the same as no saved scores, so the tab keeps its own.
+  assert.equal(readScores(), null);
   assert.equal(readMode(), 'MAX');
   assert.equal(readBoolean('soundMode'), true);
   assert.equal(writeStored('scores', '{}'), false);
@@ -69,6 +70,8 @@ test('blocked storage and failed writes do not prevent playing', () => {
   assert.equal(writeStored('scores', '{}'), true);
   globalThis.localStorage.setItem = () => { throw new Error('Quota exceeded'); };
   assert.equal(writeStored('scores', '{}'), false);
+  globalThis.localStorage.getItem = () => { throw new Error('Storage blocked'); };
+  assert.equal(readScores(), null);
 });
 
 test('merging two score sets keeps the better best for every piece and mode', () => {
