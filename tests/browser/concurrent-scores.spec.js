@@ -190,3 +190,66 @@ test('an error inside a locked change is reported without running the change aga
   });
   expect(result).toEqual({ calls: 1, name: 'SecurityError', message: 'Change failed' });
 });
+
+// A suspended tab misses storage events, and clearing site data starts the stored scores over.
+for (const [resetBefore, restored] of [[true, true], [true, false], [false, false]]) {
+  test(`a tab that missed a clear of site data${resetBefore ? ' after a reset' : ''}${restored ? ' and came back from the page cache' : ''} keeps the records earned since`, async ({ context, baseURL }) => {
+    await context.route('**/*', route => new URL(route.request().url()).origin === baseURL ? route.continue() : route.abort());
+    const stale = await context.newPage();
+    const fresh = await context.newPage();
+    await stale.addInitScript(() => addEventListener('storage', event => event.stopImmediatePropagation(), true));
+    await stale.goto('/');
+    await stale.waitForFunction(() => document.querySelector('#board')?.sparePieces && localStorage.getItem('scores'));
+    if (resetBefore) {
+      await stale.click('#statsBtn');
+      await stale.click('#resetBtn');
+      await stale.click('#confirmReset');
+      await stale.keyboard.press('Escape');
+    }
+    await stale.evaluate(() => document.querySelector('#board').setPosition({ a1: 'wQ', b3: 'wQ', c5: 'wQ' }, false));
+    await expect.poll(() => stale.evaluate(() => JSON.parse(localStorage.getItem('scores')).MAX.Q.pb)).toBe(3);
+    await fresh.goto('/');
+    await fresh.evaluate(() => localStorage.clear());
+    await fresh.reload();
+    await fresh.waitForFunction(() => document.querySelector('#board')?.sparePieces && localStorage.getItem('scores'));
+    await fresh.evaluate(() => document.querySelector('#board').setPosition({ a1: 'wR' }, false));
+    await expect.poll(() => fresh.evaluate(() => JSON.parse(localStorage.getItem('scores')).MAX.R.pb)).toBe(1);
+    if (restored) await stale.evaluate(() => dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+    await stale.evaluate(() => document.querySelector('#board').setPosition({}, false));
+    await stale.evaluate(() => navigator.locks.request('chess-domination-scores', () => {}));
+    await fresh.reload();
+    await fresh.click('#statsBtn');
+    await expect(fresh.locator('#rookBest')).toHaveText('1');
+    await expect(fresh.locator('#queenBest')).toHaveText('–');
+  });
+}
+
+test('a reset this tab could not write stays in place when the next save succeeds', async ({ page, context, baseURL }) => {
+  await context.route('**/*', route => new URL(route.request().url()).origin === baseURL ? route.continue() : route.abort());
+  await page.goto('/');
+  await page.waitForFunction(() => document.querySelector('#board')?.sparePieces && localStorage.getItem('scores'));
+  await page.evaluate(() => document.querySelector('#board').setPosition({ a1: 'wQ', b3: 'wQ', c5: 'wQ' }, false));
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('scores')).MAX.Q.pb)).toBe(3);
+  await page.evaluate(() => {
+    const setItem = Storage.prototype.setItem;
+    window.restoreSetItem = () => { Storage.prototype.setItem = setItem; };
+    Storage.prototype.setItem = function (key, value) {
+      if (key === 'scores') throw new DOMException('Storage full', 'QuotaExceededError');
+      return setItem.call(this, key, value);
+    };
+  });
+  await page.click('#statsBtn');
+  await page.click('#resetBtn');
+  await page.click('#confirmReset');
+  await expect(page.locator('#queenBest')).toHaveText('–');
+  await page.keyboard.press('Escape');
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('scores')).MAX.Q.pb)).toBe(3);
+  await page.evaluate(() => {
+    window.restoreSetItem();
+    document.querySelector('#board').setPosition({ a1: 'wR' }, false);
+  });
+  await expect.poll(() => page.evaluate(() => {
+    const saved = JSON.parse(localStorage.getItem('scores'));
+    return { queen: saved.MAX.Q.pb, rook: saved.MAX.R.pb };
+  })).toEqual({ queen: 0, rook: 1 });
+});

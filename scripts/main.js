@@ -1,4 +1,4 @@
-import { defaultScores, mergeScores, readBoolean, readMode, readScores, withScoresLock, writeStored } from './storage.js';
+import { defaultScores, mergeScores, newGeneration, readBoolean, readMode, readScores, withScoresLock, writeStored } from './storage.js';
 import { full, countPieces, isEmpty } from './utils.js';
 import { solve } from './solver.js';
 import { findIssues } from './findIssues.js';
@@ -310,6 +310,8 @@ const pieces = Object.keys(names);
 let selected = 'Q';
 let gameMode = readMode();
 let scores = readScores();
+// A reset this tab could not write must not give way to the stored scores from before it.
+let unsavedReset = false;
 let sound = readBoolean('soundMode');
 let hints = readBoolean('hilight');
 let latestPosition = {};
@@ -465,15 +467,20 @@ function renderScores(pos) {
     ? '+ means extra pieces above the minimum.' : '− means missing pieces below the maximum.');
 }
 
+// Take in what other tabs saved. Merging rather than replacing keeps in-memory records when browser storage is unavailable.
+function mergeStoredScores() {
+  if (!unsavedReset) scores = mergeScores(scores, readScores());
+}
+
 function saveScores(record) {
   return withScoresLock(() => {
-    // Keep in-memory records when browser storage is unavailable.
-    scores = mergeScores(scores, readScores());
+    mergeStoredScores();
     if (record) {
       const { mode, piece, count } = record;
       scores[mode][piece].pb = Math[mode.toLowerCase()](scores[mode][piece].pb, count);
     }
-    writeStored('scores', JSON.stringify(scores));
+    scores.generation ??= newGeneration();
+    if (writeStored('scores', JSON.stringify(scores))) unsavedReset = false;
     renderScores(board.position);
   });
 }
@@ -735,8 +742,8 @@ $('confirmReset').addEventListener('click', () => {
   $('resetConfirm').close();
   withScoresLock(() => {
     const resets = Math.max(scores.resets, readScores().resets) + 1;
-    scores = { ...structuredClone(defaultScores), resets };
-    writeStored('scores', JSON.stringify(scores));
+    scores = { ...structuredClone(defaultScores), resets, generation: newGeneration() };
+    unsavedReset = !writeStored('scores', JSON.stringify(scores));
     renderScores(board.position);
   });
   if (sound) {
@@ -749,12 +756,13 @@ $('confirmReset').addEventListener('click', () => {
 addEventListener('storage', event => {
   if (event.key !== 'scores' && event.key !== null) return;
   scores = readScores();
+  unsavedReset = false;
   renderScores(board.position);
 });
 // A tab restored from the page cache missed any storage events while it was away.
 addEventListener('pageshow', event => {
   if (!event.persisted) return;
-  scores = mergeScores(scores, readScores());
+  mergeStoredScores();
   renderScores(board.position);
 });
 for (const [id, occupied] of [['coverage-demo', [[1, 2]]], ['safe-demo', [[0, 3], [2, 0]]]]) {

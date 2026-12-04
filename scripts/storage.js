@@ -1,6 +1,9 @@
 export const defaultScores = {
   // Counts the times the scores were cleared, so a tab that missed a clear doesn't save old records again.
   'resets': 0,
+  // A random id for the saved scores since the last reset or since site data was cleared, so a tab can
+  // tell those apart from a stale copy of its own. Saves from before this id existed have none.
+  'generation': null,
   'MAX': {
     'K': { 'pb': 0, 'wr': 16 },
     'Q': { 'pb': 0, 'wr': 8 },
@@ -31,8 +34,10 @@ export const readStored = key => {
 export const writeStored = (key, value) => {
   try {
     localStorage.setItem(key, value);
+    return true;
   } catch {
     // Continue playing when browser storage is blocked or full.
+    return false;
   }
 };
 
@@ -66,18 +71,26 @@ export const readScores = () => {
     }
   }
   if (Number.isSafeInteger(saved?.resets) && saved.resets > 0) scores.resets = saved.resets;
+  if (typeof saved?.generation === 'string' && saved.generation) scores.generation = saved.generation;
   return scores;
 };
 
+export const newGeneration = () => Math.random().toString(36).slice(2);
+
 // Another tab may have saved a record since this one loaded, so keep the better best for each piece.
-// A tab that missed a reset has the lower reset count, and its records are from before that reset.
-export const mergeScores = (a, b) => {
-  if (a.resets !== b.resets) return structuredClone(a.resets > b.resets ? a : b);
-  const merged = structuredClone(a);
+// Storage holds the current generation: a tab holding another one missed a reset or a clear of site data,
+// so its records give way. The reset count tells generations apart when either side has no id yet.
+export const mergeScores = (current, stored) => {
+  const sameGeneration = current.generation && stored.generation
+    ? current.generation === stored.generation
+    : current.resets === stored.resets;
+  if (!sameGeneration) return structuredClone(stored);
+  const merged = structuredClone(current);
+  merged.generation ??= stored.generation;
   for (const mode of ['MAX', 'MIN']) {
     const better = mode === 'MAX' ? Math.max : Math.min;
     for (const piece of Object.keys(merged[mode])) {
-      merged[mode][piece].pb = better(a[mode][piece].pb, b[mode][piece].pb);
+      merged[mode][piece].pb = better(current[mode][piece].pb, stored[mode][piece].pb);
     }
   }
   return merged;
