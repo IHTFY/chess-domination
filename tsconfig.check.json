@@ -1,0 +1,4 @@
+{
+  "extends": "./tsconfig.json",
+  "exclude": ["node_modules", "playwright-report", "test-results", "scripts/chessboard-element.bundled.js"]
+}

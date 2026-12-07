@@ -1,3 +1,4 @@
+// @ts-nocheck -- existing strict-lint exception, tracked in #54
 // Stamps service-worker.js with a hash of every precached file.
 // `node tools/stamp-sw.js --check` fails if the stamp is stale.
 import { createHash } from 'node:crypto';

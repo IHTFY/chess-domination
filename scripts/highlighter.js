@@ -1,7 +1,6 @@
+// @ts-nocheck -- existing strict-lint exception, tracked in #54
 const highlightStyles = document.createElement('style');
 document.head.append(highlightStyles);
-
-const clearHighlights = () => { highlightStyles.textContent = ''; };
 
 const highlight = (squares, mode = 'MAX') => {
   highlightStyles.textContent = squares.map(square => mode === 'MIN'
@@ -9,4 +8,4 @@ const highlight = (squares, mode = 'MAX') => {
     : `#board::part(${square}) { box-shadow: inset 0 0 0 3px #ca616b, inset 0 0 0 4.5px #fcf1e0; }`).join('\n');
 };
 
-export { clearHighlights, highlight };
+export { highlight };

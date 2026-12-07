@@ -8,9 +8,10 @@
   },
   "scripts": {
     "start": "python3 -m http.server 8000 --bind 127.0.0.1",
-    "lint": "eslint .",
+    "lint": "eslint . && knip",
+    "typecheck": "tsc -p tsconfig.check.json --noEmit",
     "test": "node --test tests/storage.test.js tests/ads.test.js tests/pawn-domination.test.js && playwright test",
-    "check": "pnpm lint && pnpm check:vendor && pnpm check:sw && pnpm test",
+    "check": "pnpm lint && pnpm typecheck && pnpm check:vendor && pnpm check:sw && pnpm test",
     "check:vendor": "node tools/check-vendor.js",
     "sw:stamp": "node tools/stamp-sw.js",
     "check:sw": "node tools/stamp-sw.js --check",
@@ -22,8 +23,13 @@
   "devDependencies": {
     "@eslint/js": "10.0.1",
     "@playwright/test": "1.63.0",
+    "@types/node": "24.19.4",
     "eslint": "10.11.0",
-    "globals": "17.13.0"
+    "eslint-plugin-sonarjs": "4.2.3",
+    "globals": "17.13.0",
+    "knip": "6.52.0",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.74.0"
   },
   "packageManager": "pnpm@12.8.1"
 }
