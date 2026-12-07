@@ -10,10 +10,6 @@
   "ignore": [
     "scripts/chessboard-element.bundled.js"
   ],
-  // tools/check-vendor.js reads the bundle from node_modules without importing the package.
-  "ignoreDependencies": [
-    "chessboard-element"
-  ],
   // Browser tests dynamically import modules from the static server root (/scripts/*).
   "paths": {
     "/scripts/*": ["./scripts/*"]
