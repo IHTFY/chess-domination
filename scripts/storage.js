@@ -23,7 +23,7 @@ export const defaultScores = {
 };
 
 // Storage may be unavailable, malformed, or from an older version of the app.
-export const readStored = key => {
+const readStored = key => {
   try {
     return localStorage.getItem(key);
   } catch {
