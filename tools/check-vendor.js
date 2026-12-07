@@ -1,3 +1,4 @@
+// @ts-nocheck -- existing strict-lint exception, tracked in #54
 import { readFile } from 'node:fs/promises';
 import assert from 'node:assert/strict';
 

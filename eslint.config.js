@@ -65,8 +65,36 @@ export default defineConfig(
       'sonarjs/code-eval': 'off',
     },
   },
-  // eslint-disable-next-line sonarjs/todo-tag -- tracking placeholder until the strict-lint issue number is filled in
-  // TODO(strict-lint issue): existing violators listed by file with only the rules each file breaks.
+  // Existing violators, cleared one file at a time in #54. Each file starts with `// @ts-nocheck`
+  // so its checkJs errors stay out of `pnpm typecheck` even when new code imports it.
+  {
+    files: [
+      'scripts/findIssues.js',
+      'scripts/highlighter.js',
+      'scripts/main.js',
+      'scripts/pwa.js',
+      'scripts/solver.js',
+      'scripts/storage.js',
+      'scripts/utils.js',
+      'service-worker.js',
+      'tests/ads.test.js',
+      'tests/browser/board-drag.spec.js',
+      'tests/browser/celebration.spec.js',
+      'tests/browser/concurrent-scores.spec.js',
+      'tests/browser/game.spec.js',
+      'tests/browser/launch.spec.js',
+      'tests/browser/pwa.spec.js',
+      'tests/browser/ui.spec.js',
+      'tests/pawn-domination.test.js',
+      'tests/storage.test.js',
+      'tools/check-vendor.js',
+      'tools/generate-icons.js',
+      'tools/stamp-sw.js',
+    ],
+    rules: {
+      '@typescript-eslint/ban-ts-comment': ['error', { 'ts-nocheck': 'allow-with-description' }],
+    },
+  },
   {
     files: ['scripts/findIssues.js'],
     rules: {

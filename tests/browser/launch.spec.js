@@ -1,3 +1,4 @@
+// @ts-nocheck -- existing strict-lint exception, tracked in #54
 import { test, expect } from '@playwright/test';
 
 // Playwright can't open a page as an installed app, so the head script's display-mode query answers yes.

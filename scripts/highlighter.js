@@ -1,3 +1,4 @@
+// @ts-nocheck -- existing strict-lint exception, tracked in #54
 const highlightStyles = document.createElement('style');
 document.head.append(highlightStyles);
 

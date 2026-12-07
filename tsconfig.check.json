@@ -1,31 +1,4 @@
 {
   "extends": "./tsconfig.json",
-  "exclude": [
-    "node_modules",
-    "playwright-report",
-    "test-results",
-    "scripts/chessboard-element.bundled.js",
-    // TODO(strict-lint issue): existing JS files with checkJs type errors to clear one at a time.
-    "scripts/findIssues.js",
-    "scripts/highlighter.js",
-    "scripts/main.js",
-    "scripts/pwa.js",
-    "scripts/solver.js",
-    "scripts/storage.js",
-    "scripts/utils.js",
-    "service-worker.js",
-    "tests/ads.test.js",
-    "tests/browser/board-drag.spec.js",
-    "tests/browser/celebration.spec.js",
-    "tests/browser/concurrent-scores.spec.js",
-    "tests/browser/game.spec.js",
-    "tests/browser/launch.spec.js",
-    "tests/browser/pwa.spec.js",
-    "tests/browser/ui.spec.js",
-    "tests/pawn-domination.test.js",
-    "tests/storage.test.js",
-    "tools/check-vendor.js",
-    "tools/generate-icons.js",
-    "tools/stamp-sw.js"
-  ]
+  "exclude": ["node_modules", "playwright-report", "test-results", "scripts/chessboard-element.bundled.js"]
 }
