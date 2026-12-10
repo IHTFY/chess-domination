@@ -471,7 +471,7 @@ function renderScores(pos) {
 // or it still holds the scores from before a reset this tab could not write.
 function readNewerScores() {
   const stored = readScores();
-  if (!stored || resetBase && sameGeneration(resetBase, stored)) return null;
+  if (!stored || resetBase && sameGeneration(resetBase, stored) && !(resetBase.cleared && !stored.cleared)) return null;
   resetBase = null;
   return stored;
 }
@@ -491,7 +491,7 @@ function saveScores(record) {
     // Take on a new generation id only once it is in storage, so another tab can't pick a different one meanwhile.
     const generation = scores.generation ?? newGeneration();
     if (writeStored('scores', JSON.stringify({ ...scores, generation }))) {
-      scores.generation = generation;
+      scores = { ...scores, generation };
       resetBase = null;
     }
     renderScores(board.position);
@@ -767,12 +767,18 @@ $('confirmReset').addEventListener('click', () => {
   }
 });
 // Another tab saved, reset, or cleared the scores: show them here, so a stale copy doesn't bring old records back.
-// A save carrying this tab's own generation id is merged, keeping a best this tab could not write. Anything
-// else replaces the scores: without an id this tab can't tell a newer save from one made after a clear.
+// A save carrying this tab's own generation id is merged, keeping a best this tab could not write. A tab still
+// holding cleared storage also merges the first generation written after that clear (oldValue === null, same reset
+// count) so an unwritten post-clear best survives; anything else replaces the scores.
 addEventListener('storage', event => {
   if (event.key !== 'scores' && event.key !== null) return;
   const stored = readNewerScores();
-  if (stored) scores = scores.generation && scores.generation === stored.generation ? mergeScores(scores, stored) : stored;
+  if (stored) {
+    const canMerge = scores.generation
+      ? scores.generation === stored.generation
+      : Boolean(scores.cleared && !stored.cleared && event.key === 'scores' && event.oldValue === null && stored.resets === scores.resets);
+    scores = canMerge ? mergeScores(scores, stored) : stored;
+  }
   renderScores(board.position);
 });
 // A tab restored from the page cache missed any storage events while it was away.

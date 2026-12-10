@@ -505,3 +505,114 @@ test('a tab whose reset could not be written does not bring cleared bests back w
   await expect(other.locator('#rookBest')).toHaveText('–');
   await expect(other.locator('#queenBest')).toHaveText('–');
 });
+
+test('a legacy tab whose upgrade write failed keeps cleared bests out of storage', async ({ context, baseURL }) => {
+  await context.route('**/*', route => new URL(route.request().url()).origin === baseURL ? route.continue() : route.abort());
+  const legacy = await context.newPage();
+  const clearer = await context.newPage();
+  await legacy.addInitScript(() => {
+    if (!localStorage.getItem('scores')) {
+      localStorage.setItem('scores', JSON.stringify({ resets: 0, MAX: { Q: { pb: 3 } } }));
+    }
+    const setItem = Storage.prototype.setItem;
+    window.restoreSetItem = () => { Storage.prototype.setItem = setItem; };
+    Storage.prototype.setItem = function (key, value) {
+      if (key === 'scores') throw new DOMException('Storage full', 'QuotaExceededError');
+      return setItem.call(this, key, value);
+    };
+  });
+  await legacy.goto('/');
+  await legacy.waitForFunction(() => document.querySelector('#board')?.sparePieces);
+  await legacy.evaluate(() => addEventListener('storage', event => event.stopImmediatePropagation(), true));
+  await clearer.goto('/');
+  await clearer.evaluate(() => localStorage.clear());
+  await clearer.close();
+  await legacy.evaluate(() => {
+    window.restoreSetItem();
+    dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+    document.querySelector('#board').setPosition({ a1: 'wB' }, false);
+    return navigator.locks.request('chess-domination-scores', () => {});
+  });
+  await expect.poll(() => legacy.evaluate(() => {
+    const saved = JSON.parse(localStorage.getItem('scores'));
+    return { queen: saved.MAX.Q.pb, bishop: saved.MAX.B.pb };
+  })).toEqual({ queen: 0, bishop: 1 });
+});
+
+test('a post-clear best earned during a failed write survives the first save from another tab', async ({ context, baseURL }) => {
+  await context.route('**/*', route => new URL(route.request().url()).origin === baseURL ? route.continue() : route.abort());
+  const first = await context.newPage();
+  const second = await context.newPage();
+  const clearer = await context.newPage();
+  for (const page of [first, second]) {
+    await page.goto('/');
+    await page.waitForFunction(() => document.querySelector('#board')?.sparePieces && localStorage.getItem('scores'));
+    await page.evaluate(() => {
+      window.nextStorage = () => new Promise(resolve => addEventListener('storage', resolve, { once: true }));
+      window.clearSeen = window.nextStorage();
+    });
+  }
+  await clearer.goto('/');
+  await clearer.evaluate(() => localStorage.clear());
+  await clearer.close();
+  for (const page of [first, second]) await page.evaluate(() => window.clearSeen);
+  await failScoreWrites(first);
+  await first.evaluate(() => {
+    window.saveSeen = window.nextStorage();
+    document.querySelector('#board').setPosition({ a1: 'wB' }, false);
+    return navigator.locks.request('chess-domination-scores', () => {});
+  });
+  await expect(first.locator('#bishopBest')).toHaveText('1');
+  await second.evaluate(() => {
+    document.querySelector('#board').setPosition({ a1: 'wR' }, false);
+    return navigator.locks.request('chess-domination-scores', () => {});
+  });
+  await first.evaluate(() => window.saveSeen);
+  await first.evaluate(() => {
+    window.restoreSetItem();
+    document.querySelector('#board').setPosition({}, false);
+    return navigator.locks.request('chess-domination-scores', () => {});
+  });
+  await expect.poll(() => first.evaluate(() => {
+    const saved = JSON.parse(localStorage.getItem('scores'));
+    return { rook: saved.MAX.R.pb, bishop: saved.MAX.B.pb };
+  })).toEqual({ rook: 1, bishop: 1 });
+});
+
+test('a reset that failed against cleared storage keeps a best written later by another tab', async ({ context, baseURL }) => {
+  await context.route('**/*', route => new URL(route.request().url()).origin === baseURL ? route.continue() : route.abort());
+  const tab = await context.newPage();
+  const other = await context.newPage();
+  const clearer = await context.newPage();
+  for (const page of [tab, other]) {
+    await page.goto('/');
+    await page.waitForFunction(() => document.querySelector('#board')?.sparePieces && localStorage.getItem('scores'));
+    await page.evaluate(() => {
+      window.clearSeen = new Promise(resolve => addEventListener('storage', resolve, { once: true }));
+    });
+  }
+  await clearer.goto('/');
+  await clearer.evaluate(() => localStorage.clear());
+  await clearer.close();
+  for (const page of [tab, other]) await page.evaluate(() => window.clearSeen);
+  await failScoreWrites(tab);
+  await tab.evaluate(() => addEventListener('storage', event => event.stopImmediatePropagation(), true));
+  await tab.click('#statsBtn');
+  await tab.click('#resetBtn');
+  await tab.click('#confirmReset');
+  await tab.keyboard.press('Escape');
+  await other.evaluate(() => {
+    document.querySelector('#board').setPosition({ a1: 'wR' }, false);
+    return navigator.locks.request('chess-domination-scores', () => {});
+  });
+  await expect.poll(() => other.evaluate(() => JSON.parse(localStorage.getItem('scores')).MAX.R.pb)).toBe(1);
+  await tab.evaluate(() => {
+    window.restoreSetItem();
+    document.querySelector('#board').setPosition({ a1: 'wB' }, false);
+    return navigator.locks.request('chess-domination-scores', () => {});
+  });
+  await expect.poll(() => tab.evaluate(() => {
+    const saved = JSON.parse(localStorage.getItem('scores'));
+    return { rook: saved.MAX.R.pb, bishop: saved.MAX.B.pb };
+  })).toEqual({ rook: 1, bishop: 1 });
+});

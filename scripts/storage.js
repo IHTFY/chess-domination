@@ -58,6 +58,8 @@ export const readBoolean = (key, fallback = true) => {
 
 export const readMode = () => readStored('gameMode') === 'MIN' ? 'MIN' : 'MAX';
 
+const mark = (scores, flag) => Object.defineProperty(scores, flag, { value: true });
+
 // Returns null when storage can't be read, which differs from no saved scores (a clear of site data).
 export const readScores = () => {
   let text;
@@ -81,24 +83,33 @@ export const readScores = () => {
   }
   if (Number.isSafeInteger(saved?.resets) && saved.resets > 0) scores.resets = saved.resets;
   if (typeof saved?.generation === 'string' && saved.generation) scores.generation = saved.generation;
-  // No saved scores at all means site data was cleared. Hidden from copies and from what gets saved.
-  if (text === null) Object.defineProperty(scores, 'cleared', { value: true });
+  // Hidden origin markers (omitted from copies and saved text):
+  // - cleared: no saved scores key existed (site data was cleared or never saved).
+  // - legacy: a saved scores key existed without a generation id.
+  if (text === null) mark(scores, 'cleared');
+  else if (!scores.generation) mark(scores, 'legacy');
   return scores;
 };
 
 export const newGeneration = () => Math.random().toString(36).slice(2);
 
 // The reset count tells generations apart when either side has no id yet. Cleared storage is a new
-// generation for any tab that has an id, even one that never pressed Reset.
+// generation for any tab holding a persisted save (with an id or loaded from a legacy key), even one
+// that never pressed Reset.
 export const sameGeneration = (a, b) => a.generation && b.generation
   ? a.generation === b.generation
-  : !(a.generation && b.cleared) && a.resets === b.resets;
+  : !((a.generation || a.legacy) && b.cleared) && a.resets === b.resets;
 
 // Another tab may have saved a record since this one loaded, so keep the better best for each piece.
 // Storage holds the current generation: a tab holding another one missed a reset or a clear of site data,
 // so its records give way.
 export const mergeScores = (current, stored) => {
-  if (!sameGeneration(current, stored)) return structuredClone(stored);
+  if (!sameGeneration(current, stored)) {
+    const next = structuredClone(stored);
+    if (stored.cleared) mark(next, 'cleared');
+    else if (stored.legacy) mark(next, 'legacy');
+    return next;
+  }
   const merged = structuredClone(current);
   merged.generation ??= stored.generation;
   for (const mode of ['MAX', 'MIN']) {
@@ -106,6 +117,10 @@ export const mergeScores = (current, stored) => {
     for (const piece of Object.keys(merged[mode])) {
       merged[mode][piece].pb = better(current[mode][piece].pb, stored[mode][piece].pb);
     }
+  }
+  if (!merged.generation) {
+    if (current.cleared && stored.cleared) mark(merged, 'cleared');
+    else if (current.legacy || stored.legacy) mark(merged, 'legacy');
   }
   return merged;
 };
