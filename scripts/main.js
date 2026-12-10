@@ -467,11 +467,15 @@ function renderScores(pos) {
     ? '+ means extra pieces above the minimum.' : '− means missing pieces below the maximum.');
 }
 
+function isPendingResetBase(stored) {
+  return Boolean(resetBase && sameGeneration(resetBase, stored) && !(resetBase.cleared && !stored.cleared));
+}
+
 // Returns what other tabs saved, or null when there is nothing to take in: storage can't be read,
 // or it still holds the scores from before a reset this tab could not write.
 function readNewerScores() {
   const stored = readScores();
-  if (!stored || resetBase && sameGeneration(resetBase, stored) && !(resetBase.cleared && !stored.cleared)) return null;
+  if (!stored || isPendingResetBase(stored)) return null;
   resetBase = null;
   return stored;
 }
@@ -773,7 +777,12 @@ $('confirmReset').addEventListener('click', () => {
 // replaces the scores.
 addEventListener('storage', event => {
   if (event.key !== 'scores' && event.key !== null) return;
-  const stored = readNewerScores();
+  try {
+    if (event.storageArea && event.storageArea !== localStorage) return;
+  } catch {
+    // Blocked storage cannot match localStorage directly; continue to readScores().
+  }
+  const stored = readScores();
   if (!stored) {
     if (event.key === null || event.newValue === null) {
       resetBase = null;
@@ -782,6 +791,8 @@ addEventListener('storage', event => {
     }
     return;
   }
+  if (isPendingResetBase(stored)) return;
+  resetBase = null;
   let eventGeneration = null;
   if (event.key === 'scores' && typeof event.newValue === 'string') {
     try {
