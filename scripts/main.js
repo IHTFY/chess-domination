@@ -1,4 +1,4 @@
-import { defaultScores, mergeScores, newGeneration, readBoolean, readMode, readScores, sameGeneration, withScoresLock, writeStored } from './storage.js';
+import { clearedScores, defaultScores, mergeScores, newGeneration, readBoolean, readMode, readScores, sameGeneration, withScoresLock, writeStored } from './storage.js';
 import { full, countPieces, isEmpty } from './utils.js';
 import { solve } from './solver.js';
 import { findIssues } from './findIssues.js';
@@ -774,29 +774,35 @@ $('confirmReset').addEventListener('click', () => {
 addEventListener('storage', event => {
   if (event.key !== 'scores' && event.key !== null) return;
   const stored = readNewerScores();
-  if (stored) {
-    let eventGeneration = null;
-    if (event.key === 'scores' && typeof event.newValue === 'string') {
-      try {
-        const parsed = JSON.parse(event.newValue);
-        if (typeof parsed?.generation === 'string' && parsed.generation) eventGeneration = parsed.generation;
-      } catch {
-        // Malformed event payload cannot match a stored generation.
-      }
+  if (!stored) {
+    if (event.key === null || event.newValue === null) {
+      resetBase = null;
+      scores = clearedScores();
+      renderScores(board.position);
     }
-    const canMerge = scores.generation
-      ? scores.generation === stored.generation
-      : Boolean(
-        scores.cleared &&
-        !stored.cleared &&
-        event.key === 'scores' &&
-        event.oldValue === null &&
-        stored.resets === scores.resets &&
-        stored.generation &&
-        eventGeneration === stored.generation
-      );
-    scores = canMerge ? mergeScores(scores, stored) : stored;
+    return;
   }
+  let eventGeneration = null;
+  if (event.key === 'scores' && typeof event.newValue === 'string') {
+    try {
+      const parsed = JSON.parse(event.newValue);
+      if (typeof parsed?.generation === 'string' && parsed.generation) eventGeneration = parsed.generation;
+    } catch {
+      // Malformed event payload cannot match a stored generation.
+    }
+  }
+  const canMerge = scores.generation
+    ? scores.generation === stored.generation
+    : Boolean(
+      scores.cleared &&
+      !stored.cleared &&
+      event.key === 'scores' &&
+      event.oldValue === null &&
+      stored.resets === scores.resets &&
+      stored.generation &&
+      eventGeneration === stored.generation
+    );
+  scores = canMerge ? mergeScores(scores, stored) : stored;
   renderScores(board.position);
 });
 // A tab restored from the page cache missed any storage events while it was away.

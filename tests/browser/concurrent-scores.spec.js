@@ -659,3 +659,49 @@ test('a delayed first-save storage event does not merge an unwritten best past a
     return { rook: saved.MAX.R.pb, bishop: saved.MAX.B.pb, generation: saved.generation };
   })).toEqual({ rook: 1, bishop: 0, generation: 'second-clear-gen' });
 });
+
+test('a clear storage event still clears unwritten scores when reading storage fails', async ({ context, baseURL }) => {
+  await context.route('**/*', route => new URL(route.request().url()).origin === baseURL ? route.continue() : route.abort());
+  const tab = await context.newPage();
+  const other = await context.newPage();
+  await tab.goto('/');
+  await tab.waitForFunction(() => document.querySelector('#board')?.sparePieces && localStorage.getItem('scores'));
+  await tab.evaluate(() => {
+    window.clearSeen = new Promise(resolve => addEventListener('storage', resolve, { once: true }));
+  });
+  await other.goto('/');
+  await other.evaluate(() => localStorage.clear());
+  await tab.evaluate(() => window.clearSeen);
+  await failScoreWrites(tab);
+  await tab.evaluate(() => {
+    document.querySelector('#board').setPosition({ a1: 'wB' }, false);
+    return navigator.locks.request('chess-domination-scores', () => {});
+  });
+  await expect(tab.locator('#bishopBest')).toHaveText('1');
+  // Block getItem when a second clear event arrives, then restore both and let other save Rook 1.
+  await tab.evaluate(() => {
+    const getItem = Storage.prototype.getItem;
+    Storage.prototype.getItem = function (key) {
+      if (key === 'scores') throw new DOMException('Storage blocked', 'SecurityError');
+      return getItem.call(this, key);
+    };
+    dispatchEvent(new StorageEvent('storage', { key: null, oldValue: null, newValue: null }));
+    Storage.prototype.getItem = getItem;
+    window.saveSeen = new Promise(resolve => addEventListener('storage', resolve, { once: true }));
+  });
+  await expect(tab.locator('#bishopBest')).toHaveText('–');
+  await other.evaluate(() => {
+    document.querySelector('#board').setPosition({ a1: 'wR' }, false);
+    return navigator.locks.request('chess-domination-scores', () => {});
+  });
+  await tab.evaluate(() => window.saveSeen);
+  await tab.evaluate(() => {
+    window.restoreSetItem();
+    document.querySelector('#board').setPosition({}, false);
+    return navigator.locks.request('chess-domination-scores', () => {});
+  });
+  await expect.poll(() => tab.evaluate(() => {
+    const saved = JSON.parse(localStorage.getItem('scores'));
+    return { rook: saved.MAX.R.pb, bishop: saved.MAX.B.pb };
+  })).toEqual({ rook: 1, bishop: 0 });
+});

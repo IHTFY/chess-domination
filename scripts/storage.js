@@ -60,6 +60,8 @@ export const readMode = () => readStored('gameMode') === 'MIN' ? 'MIN' : 'MAX';
 
 const mark = (scores, flag) => Object.defineProperty(scores, flag, { value: true });
 
+export const clearedScores = () => mark(structuredClone(defaultScores), 'cleared');
+
 // Returns null when storage can't be read, which differs from no saved scores (a clear of site data).
 export const readScores = () => {
   let text;
