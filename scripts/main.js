@@ -783,12 +783,20 @@ addEventListener('storage', event => {
     // Blocked storage cannot match localStorage directly; continue to readScores().
   }
   const stored = readScores();
+  const isClearEvent = event.key === null || event.newValue === null;
   if (!stored) {
-    if (event.key === null || event.newValue === null) {
-      resetBase = null;
-      scores = clearedScores();
+    if (isClearEvent) {
+      scores = resetBase
+        ? { ...structuredClone(defaultScores), resets: scores.resets, generation: scores.generation }
+        : clearedScores();
       renderScores(board.position);
     }
+    return;
+  }
+  if (isClearEvent && stored.cleared) {
+    resetBase = null;
+    scores = stored;
+    renderScores(board.position);
     return;
   }
   if (isPendingResetBase(stored)) return;
