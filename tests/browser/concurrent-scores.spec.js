@@ -616,3 +616,46 @@ test('a reset that failed against cleared storage keeps a best written later by 
     return { rook: saved.MAX.R.pb, bishop: saved.MAX.B.pb };
   })).toEqual({ rook: 1, bishop: 1 });
 });
+
+test('a delayed first-save storage event does not merge an unwritten best past a second clear', async ({ context, baseURL }) => {
+  await context.route('**/*', route => new URL(route.request().url()).origin === baseURL ? route.continue() : route.abort());
+  const first = await context.newPage();
+  const second = await context.newPage();
+  await first.goto('/');
+  await first.waitForFunction(() => document.querySelector('#board')?.sparePieces && localStorage.getItem('scores'));
+  await first.evaluate(() => {
+    window.clearSeen = new Promise(resolve => addEventListener('storage', resolve, { once: true }));
+  });
+  await second.goto('/');
+  await second.evaluate(() => localStorage.clear());
+  await first.evaluate(() => window.clearSeen);
+  await failScoreWrites(first);
+  await first.evaluate(() => {
+    document.querySelector('#board').setPosition({ a1: 'wB' }, false);
+    return navigator.locks.request('chess-domination-scores', () => {});
+  });
+  await expect(first.locator('#bishopBest')).toHaveText('1');
+  // Simulate storage moving to a newer post-clear generation before the first save event runs:
+  // writing in this tab changes storage without firing a competing storage event, then we
+  // dispatch the delayed first-save event carrying the earlier generation id.
+  await first.evaluate(() => {
+    window.restoreSetItem();
+    localStorage.setItem('scores', JSON.stringify({
+      resets: 0,
+      generation: 'second-clear-gen',
+      MAX: { K: { pb: 0, wr: 16 }, Q: { pb: 0, wr: 8 }, R: { pb: 1, wr: 8 }, B: { pb: 0, wr: 14 }, N: { pb: 0, wr: 32 }, P: { pb: 0, wr: 32 } },
+      MIN: { K: { pb: 64, wr: 9 }, Q: { pb: 64, wr: 5 }, R: { pb: 64, wr: 8 }, B: { pb: 64, wr: 8 }, N: { pb: 64, wr: 12 }, P: { pb: 64, wr: 28 } },
+    }));
+    dispatchEvent(new StorageEvent('storage', {
+      key: 'scores',
+      oldValue: null,
+      newValue: JSON.stringify({ resets: 0, generation: 'first-gen-before-second-clear' }),
+    }));
+    document.querySelector('#board').setPosition({}, false);
+    return navigator.locks.request('chess-domination-scores', () => {});
+  });
+  await expect.poll(() => first.evaluate(() => {
+    const saved = JSON.parse(localStorage.getItem('scores'));
+    return { rook: saved.MAX.R.pb, bishop: saved.MAX.B.pb, generation: saved.generation };
+  })).toEqual({ rook: 1, bishop: 0, generation: 'second-clear-gen' });
+});

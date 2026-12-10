@@ -769,14 +769,32 @@ $('confirmReset').addEventListener('click', () => {
 // Another tab saved, reset, or cleared the scores: show them here, so a stale copy doesn't bring old records back.
 // A save carrying this tab's own generation id is merged, keeping a best this tab could not write. A tab still
 // holding cleared storage also merges the first generation written after that clear (oldValue === null, same reset
-// count) so an unwritten post-clear best survives; anything else replaces the scores.
+// count, and the event's generation still matches storage) so an unwritten post-clear best survives; anything else
+// replaces the scores.
 addEventListener('storage', event => {
   if (event.key !== 'scores' && event.key !== null) return;
   const stored = readNewerScores();
   if (stored) {
+    let eventGeneration = null;
+    if (event.key === 'scores' && typeof event.newValue === 'string') {
+      try {
+        const parsed = JSON.parse(event.newValue);
+        if (typeof parsed?.generation === 'string' && parsed.generation) eventGeneration = parsed.generation;
+      } catch {
+        // Malformed event payload cannot match a stored generation.
+      }
+    }
     const canMerge = scores.generation
       ? scores.generation === stored.generation
-      : Boolean(scores.cleared && !stored.cleared && event.key === 'scores' && event.oldValue === null && stored.resets === scores.resets);
+      : Boolean(
+        scores.cleared &&
+        !stored.cleared &&
+        event.key === 'scores' &&
+        event.oldValue === null &&
+        stored.resets === scores.resets &&
+        stored.generation &&
+        eventGeneration === stored.generation
+      );
     scores = canMerge ? mergeScores(scores, stored) : stored;
   }
   renderScores(board.position);
