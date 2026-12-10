@@ -81,15 +81,18 @@ export const readScores = () => {
   }
   if (Number.isSafeInteger(saved?.resets) && saved.resets > 0) scores.resets = saved.resets;
   if (typeof saved?.generation === 'string' && saved.generation) scores.generation = saved.generation;
+  // No saved scores at all means site data was cleared. Hidden from copies and from what gets saved.
+  if (text === null) Object.defineProperty(scores, 'cleared', { value: true });
   return scores;
 };
 
 export const newGeneration = () => Math.random().toString(36).slice(2);
 
-// The reset count tells generations apart when either side has no id yet.
+// The reset count tells generations apart when either side has no id yet. Cleared storage is a new
+// generation for any tab that has an id, even one that never pressed Reset.
 export const sameGeneration = (a, b) => a.generation && b.generation
   ? a.generation === b.generation
-  : a.resets === b.resets;
+  : !(a.generation && b.cleared) && a.resets === b.resets;
 
 // Another tab may have saved a record since this one loaded, so keep the better best for each piece.
 // Storage holds the current generation: a tab holding another one missed a reset or a clear of site data,

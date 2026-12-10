@@ -446,3 +446,62 @@ test('a tab holding an older save without an id takes a save made after a clear 
     return { queen: saved.MAX.Q.pb, rook: saved.MAX.R.pb };
   })).toEqual({ queen: 0, rook: 1 });
 });
+
+test('a suspended tab with no resets does not bring cleared bests back when it wakes before a new tab loads', async ({ context, baseURL }) => {
+  await context.route('**/*', route => new URL(route.request().url()).origin === baseURL ? route.continue() : route.abort());
+  const stale = await context.newPage();
+  const clearer = await context.newPage();
+  await stale.addInitScript(() => addEventListener('storage', event => event.stopImmediatePropagation(), true));
+  await stale.goto('/');
+  await stale.waitForFunction(() => document.querySelector('#board')?.sparePieces && localStorage.getItem('scores'));
+  await stale.evaluate(() => document.querySelector('#board').setPosition({ a1: 'wQ', b3: 'wQ', c5: 'wQ' }, false));
+  await expect.poll(() => stale.evaluate(() => JSON.parse(localStorage.getItem('scores')).MAX.Q.pb)).toBe(3);
+  // Another tab clears site data and closes before any new tab writes a fresh save.
+  await clearer.goto('/');
+  await clearer.evaluate(() => localStorage.clear());
+  await clearer.close();
+  await stale.evaluate(() => {
+    dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+    document.querySelector('#board').setPosition({ a1: 'wR' }, false);
+    return navigator.locks.request('chess-domination-scores', () => {});
+  });
+  const fresh = await context.newPage();
+  await fresh.goto('/');
+  await fresh.waitForFunction(() => document.querySelector('#board')?.sparePieces);
+  await fresh.click('#statsBtn');
+  await expect(fresh.locator('#rookBest')).toHaveText('1');
+  await expect(fresh.locator('#queenBest')).toHaveText('–');
+});
+
+test('a tab whose reset could not be written does not bring cleared bests back when site data is cleared', async ({ context, baseURL }) => {
+  await context.route('**/*', route => new URL(route.request().url()).origin === baseURL ? route.continue() : route.abort());
+  const tab = await context.newPage();
+  const other = await context.newPage();
+  await tab.goto('/');
+  await tab.waitForFunction(() => document.querySelector('#board')?.sparePieces && localStorage.getItem('scores'));
+  await tab.evaluate(() => document.querySelector('#board').setPosition({ a1: 'wQ', b3: 'wQ', c5: 'wQ' }, false));
+  await expect.poll(() => tab.evaluate(() => JSON.parse(localStorage.getItem('scores')).MAX.Q.pb)).toBe(3);
+  await failScoreWrites(tab);
+  await tab.click('#statsBtn');
+  await tab.click('#resetBtn');
+  await tab.click('#confirmReset');
+  await tab.keyboard.press('Escape');
+  await tab.evaluate(() => document.querySelector('#board').setPosition({ a1: 'wR' }, false));
+  await expect(tab.locator('#rookBest')).toHaveText('1');
+  await tab.evaluate(() => {
+    window.clearEvent = new Promise(resolve => addEventListener('storage', resolve, { once: true }));
+  });
+  await other.goto('/');
+  await other.evaluate(() => localStorage.clear());
+  await tab.evaluate(() => window.clearEvent);
+  await tab.evaluate(() => {
+    window.restoreSetItem();
+    document.querySelector('#board').setPosition({}, false);
+    return navigator.locks.request('chess-domination-scores', () => {});
+  });
+  await other.reload();
+  await other.waitForFunction(() => document.querySelector('#board')?.sparePieces);
+  await other.click('#statsBtn');
+  await expect(other.locator('#rookBest')).toHaveText('–');
+  await expect(other.locator('#queenBest')).toHaveText('–');
+});
