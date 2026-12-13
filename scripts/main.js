@@ -798,6 +798,9 @@ addEventListener('pageshow', event => {
   if (!event.persisted) return;
   mergeStoredScores();
   renderScores(board.position);
+  // With storage blocked, this tab keeps the theme it has.
+  try { window.setTheme(localStorage.getItem('theme')); } catch { return; }
+  syncTheme();
 });
 for (const [id, occupied] of [['coverage-demo', [[1, 2]]], ['safe-demo', [[0, 3], [2, 0]]]]) {
   for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) {

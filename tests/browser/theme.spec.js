@@ -51,17 +51,31 @@ test('a theme picked in one tab shows in another, and clearing site data brings 
   await expect.poll(() => shown(other)).toEqual(DARK);
 });
 
+test('a tab back from the page cache takes the theme picked while it was away', async ({ page }) => {
+  await ready(page);
+  // A write from this tab fires no storage event here, like a pick the cached tab missed.
+  await page.evaluate(() => {
+    localStorage.setItem('theme', 'light');
+    dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+  });
+  expect(await shown(page)).toEqual(LIGHT);
+  await expect(page.locator('#themeSwitch')).toHaveAttribute('aria-label', 'Use dark theme');
+});
+
 test('the theme still switches when storage is blocked', async ({ page }) => {
   await page.addInitScript(() => Object.defineProperty(window, 'localStorage', { get() { throw new Error('blocked'); } }));
   await ready(page);
   expect(await shown(page)).toEqual(DARK);
   await page.locator('#themeSwitch').click();
   expect(await shown(page)).toEqual(LIGHT);
+  await page.evaluate(() => dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+  expect(await shown(page)).toEqual(LIGHT);
 });
 
 test('the header fits the narrowest phone with every button', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 568 });
   await ready(page);
+  await expect(page.locator('.header-actions button:visible')).toHaveCount(4);
   const title = await page.locator('.brand h1').boundingBox();
   const actions = await page.locator('.header-actions').boundingBox();
   expect(title.x + title.width).toBeLessThan(actions.x);
