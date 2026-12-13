@@ -1,4 +1,4 @@
-import { defaultScores, mergeScores, newGeneration, readBoolean, readMode, readScores, sameGeneration, withScoresLock, writeStored } from './storage.js';
+import { defaultScores, mergeScores, newGeneration, readBoolean, readMode, readScores, readStored, sameGeneration, withScoresLock, writeStored } from './storage.js';
 import { full, countPieces, isEmpty } from './utils.js';
 import { solve } from './solver.js';
 import { findIssues } from './findIssues.js';
@@ -390,18 +390,19 @@ boardStyle.textContent = `
   [part='spare-pieces'] > div:not([id]) { display: none; }
   [id^='spare-w'] {
     box-sizing: border-box; display: grid; place-items: center; min-width: 0; min-height: 0;
-    border: 1.5px solid #1a0a12; background: #fcf1e0; border-radius: 8px;
+    border: 1.5px solid var(--line); background: var(--panel); border-radius: 8px;
     padding: 6px; touch-action: none; cursor: grab;
   }
   [id^='spare-w'][aria-pressed='true'] {
-    background: repeating-linear-gradient(-45deg, #e0857c 0 2px, #fcf1e0 2px 4px);
-    box-shadow: inset 0 0 0 1px #1a0a12, 0 2px 0 #1a0a12;
+    background: var(--hatch);
+    box-shadow: inset 0 0 0 1px var(--line), 0 2px 0 var(--line);
   }
   [id^='spare-w'] [part~='piece'] { width: 100%; height: 100%; max-width: 32px; max-height: 32px; }
   [part~='piece'] img { -webkit-user-drag: none; }
   [data-square] { cursor: pointer; }
   [data-square]:has([piece]) { cursor: grab; }
-  [data-square]:focus-visible, [id^='spare-w']:focus-visible { outline: 3px solid #1a0a12; outline-offset: -3px; }
+  [data-square]:focus-visible { outline: 3px solid var(--ink); outline-offset: -3px; }
+  [id^='spare-w']:focus-visible { outline: 3px solid var(--line); outline-offset: -3px; }
 `;
 board.shadowRoot.append(boardStyle);
 
@@ -735,6 +736,23 @@ $('soundSwitch').addEventListener('click', () => {
   syncSound();
   if (sound) playSound(clicks[soundIndex++ % clicks.length]);
 });
+function syncTheme() {
+  const light = document.documentElement.dataset.theme === 'light';
+  $('themeSwitch').setAttribute('aria-label', light ? 'Use dark theme' : 'Use light theme');
+  $('themeSwitch').title = light ? 'Dark theme' : 'Light theme';
+}
+$('themeSwitch').addEventListener('click', () => {
+  const theme = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
+  writeStored('theme', theme);
+  window.setTheme(theme);
+  syncTheme();
+});
+// Another tab switched the theme, or cleared the site data.
+addEventListener('storage', event => {
+  if (event.key !== 'theme' && event.key !== null) return;
+  window.setTheme(readStored('theme'));
+  syncTheme();
+});
 $('statsBtn').addEventListener('click', () => {
   cancelDrag(); renderScores(board.position); $('statsPanel').showModal(); $('statsBtn').setAttribute('aria-expanded', 'true');
 });
@@ -780,6 +798,9 @@ addEventListener('pageshow', event => {
   if (!event.persisted) return;
   mergeStoredScores();
   renderScores(board.position);
+  // With storage blocked, this tab keeps the theme it has.
+  try { window.setTheme(localStorage.getItem('theme')); } catch { return; }
+  syncTheme();
 });
 for (const [id, occupied] of [['coverage-demo', [[1, 2]]], ['safe-demo', [[0, 3], [2, 0]]]]) {
   for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) {
@@ -797,7 +818,7 @@ const svgNS = 'http://www.w3.org/2000/svg';
 const rays = document.createElementNS(svgNS, 'svg');
 rays.setAttribute('viewBox', '0 0 4 4');
 rays.classList.add('attack-rays');
-rays.innerHTML = '<defs>' + ['blue', 'red'].map(color => `<marker id="ray-${color}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="4" markerHeight="4" orient="auto-start-reverse"><path d="M0 0 10 5 0 10Z" fill="${color === 'blue' ? '#1a0a12' : '#ca616b'}"/></marker>`).join('') + '</defs>';
+rays.innerHTML = '<defs>' + ['blue', 'red'].map(color => `<marker id="ray-${color}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="4" markerHeight="4" orient="auto-start-reverse"><path d="M0 0 10 5 0 10Z" style="fill:${color === 'blue' ? 'var(--ink)' : 'var(--coral)'}"/></marker>`).join('') + '</defs>';
 for (const [index, [x, y]] of [[0, 3], [2, 0]].entries()) {
   const color = index === 0 ? 'blue' : 'red';
   safeDemo.children[y * 4 + x].classList.add(`queen-${color}`);
@@ -807,7 +828,7 @@ for (const [index, [x, y]] of [[0, 3], [2, 0]].entries()) {
       dy > 0 ? (3.88 - cy) / dy : dy < 0 ? (.12 - cy) / dy : Infinity);
     if (distance < .6) continue;
     const line = document.createElementNS(svgNS, 'line');
-    for (const [name, value] of Object.entries({ x1: cx + dx * .35, y1: cy + dy * .35, x2: cx + dx * distance, y2: cy + dy * distance, stroke: color === 'blue' ? '#1a0a12' : '#ca616b', 'marker-end': `url(#ray-${color})` })) line.setAttribute(name, value);
+    for (const [name, value] of Object.entries({ x1: cx + dx * .35, y1: cy + dy * .35, x2: cx + dx * distance, y2: cy + dy * distance, style: `stroke:${color === 'blue' ? 'var(--ink)' : 'var(--coral)'}`, 'marker-end': `url(#ray-${color})` })) line.setAttribute(name, value);
     rays.append(line);
   }
 }
@@ -815,5 +836,6 @@ safeDemo.append(rays);
 $('adBox').dataset.adSlot = AD_SLOT;
 loadForBuyer();
 syncSound();
+syncTheme();
 updateStats(board.position);
 decorateBoard();

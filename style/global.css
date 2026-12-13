@@ -10,6 +10,30 @@
 }
 
 :root {
+  color-scheme:dark;
+  /* The print at night: cream ink on plum paper. The default theme. */
+  --bg:#1a1016;
+  --panel:#241820;
+  --line:#a48f90;
+  --rule:#fcf1e02e;
+  --text:#f6e9d8;
+  --muted:#b9a5a4;
+  --accent:#f0959b;
+  --green:#6fb8a2;
+  --hatch:repeating-linear-gradient(-45deg,#743540 0 2px,var(--panel) 2px 4px);
+  --light:#f0e3d1;
+  --dark:#2f6556;
+  /* The same in both themes. */
+  --coral:#ca616b;
+  /* Darker than the concept's #ca616b so the cream label passes 4.5:1. */
+  --button:#a94a55;
+  --cream:#fcf1e0;
+  /* Marks on the board, whose light squares stay light in both themes. */
+  --ink:#1a0a12;
+  --serif:Rockwell,"Roboto Slab","Zilla Slab",Clarendon,Georgia,"Noto Serif",serif;
+}
+
+:root[data-theme=light] {
   color-scheme:light;
   /* Modernist print, measured from the picked concept. */
   --bg:#fcf1e0;
@@ -19,13 +43,10 @@
   --text:#1a0a12;
   --muted:#6b585c;
   --accent:#8c2d40;
-  --coral:#ca616b;
-  /* Darker than the concept's #ca616b so the cream label passes 4.5:1. */
-  --button:#a94a55;
+  --green:#377363;
+  --hatch:repeating-linear-gradient(-45deg,#e0857c 0 2px,var(--panel) 2px 4px);
   --light:#fcf1e1;
   --dark:#377363;
-  --hatch:repeating-linear-gradient(-45deg,#e0857c 0 2px,var(--bg) 2px 4px);
-  --serif:Rockwell,"Roboto Slab","Zilla Slab",Clarendon,Georgia,"Noto Serif",serif;
 }
 
 * {
@@ -117,6 +138,16 @@ header,.brand,.header-actions {
 
 .icon-button[aria-pressed=true] {
   background:var(--hatch);
+}
+
+/* index.html hides this button until this stylesheet shows it, so a stale cached stylesheet never shows a dead one. */
+.icon-button#themeSwitch {
+  display:grid;
+}
+
+/* The icon shows the theme a press switches to. */
+:root[data-theme=light] .theme-sun,:root:not([data-theme=light]) .theme-moon {
+  display:none;
 }
 
 .sound-slash {
@@ -325,7 +356,7 @@ header,.brand,.header-actions {
 
 .primary {
   background:var(--button);
-  color:var(--bg);
+  color:var(--cream);
 }
 
 .hint {
@@ -670,7 +701,7 @@ header,.brand,.header-actions {
 .rule-tag {
   font-size:10px;
   font-weight:700;
-  color:var(--bg);
+  color:var(--cream);
   background:var(--dark);
   padding:3px 7px;
   border-radius:6px;
@@ -729,7 +760,7 @@ header,.brand,.header-actions {
   width:4px;
   border-radius:50%;
   background:var(--coral);
-  box-shadow:0 0 0 1.5px var(--bg);
+  box-shadow:0 0 0 1.5px var(--light);
 }
 
 .mini-board .example-piece {
@@ -752,7 +783,7 @@ header,.brand,.header-actions {
   height:32px;
   border-radius:8px;
   background:var(--dark);
-  color:var(--bg);
+  color:var(--cream);
 }
 
 .help-icon svg {
@@ -777,7 +808,7 @@ header,.brand,.header-actions {
 .help-tool .help-icon {
   margin-bottom:8px;
   background:transparent;
-  color:var(--dark);
+  color:var(--green);
   width:22px;
   height:22px;
   place-items:start;
@@ -992,7 +1023,7 @@ header,.brand,.header-actions {
 }
 
 #board::part(highlight) {
-  box-shadow:inset 0 0 0 3px var(--line);
+  box-shadow:inset 0 0 0 3px var(--ink);
 }
 
 #board::part(dragged-piece) {
@@ -1224,7 +1255,7 @@ header,.brand,.header-actions {
   stroke-width:.055;
   stroke-linecap:round;
   /* A cream edge keeps the coral rays apart from the green squares. */
-  filter:drop-shadow(0 0 .5px var(--bg)) drop-shadow(0 0 .5px var(--bg));
+  filter:drop-shadow(0 0 .5px var(--light)) drop-shadow(0 0 .5px var(--light));
 }
 
 #safe-demo .example-piece img {
@@ -1235,7 +1266,7 @@ header,.brand,.header-actions {
 }
 
 #safe-demo .queen-blue {
-  box-shadow:inset 0 0 0 1.5px var(--line);
+  box-shadow:inset 0 0 0 1.5px var(--ink);
 }
 
 #safe-demo .queen-red {
@@ -1309,6 +1340,11 @@ header,.brand,.header-actions {
 .ad a {
   font-size:11px;
   color:var(--accent);
+}
+
+/* A frame whose color scheme differs from its page's is painted opaque, so ads keep the light one. */
+.ad-box,.play-ad-box {
+  color-scheme:light;
 }
 
 /* 52px below the box, counting the grid gap, to the Privacy link and, past it, the buttons. */
