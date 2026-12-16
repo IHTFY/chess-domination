@@ -170,6 +170,31 @@ for (const backFirst of [false, true]) {
   });
 }
 
+test('a leftover #google_vignette mark is dropped, so the next ad\'s close stays on this page', async ({ page }) => {
+  await withBreaks(page);
+  await page.goto('/#google_vignette');
+  await page.waitForFunction(() => document.querySelector('#board')?.draggablePieces);
+  await expect(page).not.toHaveURL(/#/);
+  await page.evaluate(() => { window.__samePage = true; });
+
+  await solveQueens(page);
+  await expect.poll(() => page.evaluate(() => window.__shown?.length)).toBe(1);
+  await page.click('#playAgainBtn');
+  await breakDue(page);
+  await solveQueens(page);
+
+  await page.click('#playAgainBtn');
+  await breakCall(page, 'start');
+  await page.evaluate(() => window.__break.vignette());
+  await expect(page).toHaveURL(/#google_vignette$/);
+  await page.evaluate(() => window.__break.closeVignette(false));
+
+  await expect(page.locator('#solvedPanel')).toBeHidden();
+  await expect(page).not.toHaveURL(/#/);
+  expect(await page.evaluate(() => window.__samePage)).toBe(true);
+  expect(await page.locator('#board').evaluate(board => board.position)).toEqual({});
+});
+
 test('sound is paused and silenced during a full-screen ad, then restored to the player\'s setting', async ({ page }) => {
   await page.addInitScript(() => {
     window.__played = [];

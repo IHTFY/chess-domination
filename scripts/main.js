@@ -386,6 +386,13 @@ function setUpPlayAd(rail) {
 }
 // ads:end
 
+// A full-screen ad adds #google_vignette to the address while it shows and steps Back off it as it
+// closes. A reload or a restored tab can bring that mark back with no ad up; drop it, or the next
+// ad's Back would leave this page.
+if (location.hash === '#google_vignette') {
+  history.replaceState(history.state, '', location.pathname + location.search);
+}
+
 setUpPlayAd(document.getElementById('playAd'));
 
 const $ = id => document.getElementById(id);
