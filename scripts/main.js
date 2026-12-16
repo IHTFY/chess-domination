@@ -76,11 +76,83 @@ function showAd(box, key) {
       // Off the page or hidden by the stylesheet, the box has no width. The loader itself checks
       // only that the box is on the page, so a box that stops showing is also swapped out (freshBox).
       if (!box.offsetWidth) return false;
+      // A blocker can answer with an empty script.
+      if (!window.ihtfyAds?.show) return false;
+      // First, since AdSense must load with what a full-screen ad needs.
+      prepareBreaks();
       window.ihtfyAds.show(box, key);
       return true;
     },
     () => false,
   );
+}
+
+// Full-screen ads between puzzles. The loader keeps them at least three minutes apart,
+// the first three minutes after this tab's first ad, and shows none to a buyer.
+let soundOn = true;
+let preparing = false;
+
+function prepareBreaks() {
+  preparing = true;
+  window.ihtfyAds?.prepareBreaks?.({ sound: soundOn });
+}
+
+/** Tells the ads whether the game's sound is on, so a muted game gets no loud ad. */
+function setAdSound(on) {
+  soundOn = on;
+  if (preparing) prepareBreaks();
+}
+
+/** Whether a full-screen ad may come before the next puzzle. */
+const breakDue = () => Boolean(window.ihtfyAds?.adBreak && window.ihtfyAds.breakReady?.());
+
+// An ad blocker can hide the ad once it has started, leaving the game in view and waiting.
+// A press of a game button this long after the start shows that.
+const AD_COVERS_MS = 2000;
+let onBreak = false;
+
+/**
+ * Shows a full-screen ad, if one is ready, and then calls `go`; with none it calls it at once.
+ * `pause` runs as the ad starts and `resume` as it ends. If the player has left by then
+ * (`here` is false), the ad is refused, or `go` is skipped. Until the ad covers the game, the
+ * game takes no clicks. If it turns out not to cover it, the next button pressed ends the wait
+ * and does its own work instead of `go`.
+ */
+function breakThen({ here, pause, resume, go }) {
+  if (onBreak) return;
+  if (!breakDue()) return go();
+  onBreak = true;
+  let over = false;
+  let started;
+  const end = (moveOn = true) => {
+    if (over) return;
+    over = true;
+    onBreak = false;
+    removeEventListener('click', onClick, { capture: true });
+    if (started !== undefined) resume();
+    if (moveOn && here()) go();
+  };
+  const onClick = event => {
+    const target = event.target;
+    if (!target?.closest?.('#app')) return;
+    // The player already left the results screen: let their current screen work at once.
+    if (!here()) return;
+    if (started === undefined || performance.now() - started < AD_COVERS_MS) {
+      event.stopPropagation();
+      event.preventDefault();
+    } else if (target.closest('button')) end(false);
+  };
+  addEventListener('click', onClick, { capture: true });
+  Promise.resolve(window.ihtfyAds.adBreak({
+    type: 'next',
+    name: 'play-again',
+    beforeAd() {
+      if (!here()) return false;
+      started = performance.now();
+      pause();
+    },
+    afterAd: () => end(),
+  })).then(() => end(), () => end());
 }
 
 // The screen that carries an ad on a phone.
@@ -180,11 +252,23 @@ function placeScreenAd(screen, later) {
 /**
  * Puts a new box on the screen named `name` (whose element is `screen`, already
  * showing, so the stylesheet has sized the box) and fills it for the game over
- * named `key`. Any other screen gets nothing, and so does a visitor who may have
- * bought ad-free, unless the loader finds the token isn't valid (setUpPlayAd).
+ * named `key`. Any other screen gets nothing, and so does a screen where a
+ * full-screen ad may follow (`breakNext`), or a visitor who may have bought
+ * ad-free unless the loader finds the token isn't valid (setUpPlayAd).
  */
-function showScreenAd(name, screen, key) {
+function showScreenAd(name, screen, key, { breakNext = false } = {}) {
   if (name !== AD_SCREEN) return;
+  if (breakNext) {
+    waitingScreen = null;
+    screenKey = null;
+    cancelScreenAsk();
+    const box = freshBox(screen.querySelector('.ad-box'));
+    box.removeAttribute('style');
+    delete box.dataset.adSize;
+    screen.classList.add('ad-left-out');
+    fitsWithRosette(screen);
+    return;
+  }
   if (document.documentElement.classList.contains('ad-free')) {
     waitingScreen = { screen, key };
     return;
@@ -302,6 +386,13 @@ function setUpPlayAd(rail) {
 }
 // ads:end
 
+// A full-screen ad adds #google_vignette to the address while it shows and steps Back off it as it
+// closes. A reload or a restored tab can bring that mark back with no ad up; drop it, or the next
+// ad's Back would leave this page.
+if (location.hash === '#google_vignette') {
+  history.replaceState(history.state, '', location.pathname + location.search);
+}
+
 setUpPlayAd(document.getElementById('playAd'));
 
 const $ = id => document.getElementById(id);
@@ -313,6 +404,7 @@ let scores = readScores() ?? structuredClone(defaultScores);
 // The stored scores a reset this tab could not write replaced. While storage still holds them, the reset stands.
 let resetBase = null;
 let sound = readBoolean('soundMode');
+setAdSound(sound);
 let hints = readBoolean('hilight');
 let latestPosition = {};
 let focusedSquare = 'a1';
@@ -360,9 +452,17 @@ const clicks = Array.from({ length: 7 }, (_, i) => new Audio(`sounds/click${i + 
 const beeps = new Audio('sounds/beeps.mp3');
 beeps.volume = 0.3;
 let soundIndex = 0;
+let adShowing = false;
+
+function silenceForAd(showing) {
+  adShowing = showing;
+  if (showing) {
+    for (const audio of [...clicks, beeps]) audio.pause();
+  }
+}
 
 function playSound(audio, onFailure = () => {}) {
-  if (!sound) return;
+  if (!sound || adShowing) return;
   audio.currentTime = 0;
   audio.play().catch(onFailure);
 }
@@ -580,22 +680,30 @@ function celebrate({ count, piece, mode, fen }) {
 
 const results = $('solvedPanel');
 let focusBeforeResults = null;
+let resultsKey = null;
+let breakNext = false;
 
 // The results replace the board and its controls, so the ad has no pop-up or backdrop around it
 // and nothing to cover it. The header buttons, the update toast and the ad beside the board are
 // out of sight meanwhile.
 function openResults(key) {
   focusBeforeResults = board.shadowRoot?.activeElement ?? document.activeElement;
+  resultsKey = key;
   document.querySelector('.layout').hidden = true;
   results.hidden = false;
   $('app').classList.add('on-results');
   fitPlayAd();
-  showScreenAd(AD_SCREEN, results, key);
+  // Decide once per results visit whether a full-screen ad may follow Play again:
+  // when one is due, this screen leaves out its own ad; when it shows one, no break follows.
+  breakNext = !document.documentElement.classList.contains('ad-free') && breakDue();
+  showScreenAd(AD_SCREEN, results, key, { breakNext });
   $('playAgainBtn').focus();
 }
 
 function closeResults() {
   if (results.hidden) return;
+  resultsKey = null;
+  breakNext = false;
   clearScreenAd(results);
   results.hidden = true;
   document.querySelector('.layout').hidden = false;
@@ -708,9 +816,23 @@ $('exampleBtn').addEventListener('click', () => {
 });
 const clearBoard = () => { cancelDrag(); board.clear(false); newPlayAd(); };
 $('clearBtn').addEventListener('click', clearBoard);
-$('playAgainBtn').addEventListener('click', () => { closeResults(); clearBoard(); });
+$('playAgainBtn').addEventListener('click', () => {
+  const go = () => { closeResults(); clearBoard(); };
+  if (!breakNext) return go();
+  const key = resultsKey;
+  breakThen({
+    here: () => !results.hidden && resultsKey === key,
+    pause: () => {
+      silenceForAd(true);
+      // So no key press reaches the button under the ad.
+      document.activeElement?.blur();
+    },
+    resume: () => silenceForAd(false),
+    go,
+  });
+});
 $('backBtn').addEventListener('click', closeResults);
-addEventListener('keydown', event => { if (event.key === 'Escape') closeResults(); });
+addEventListener('keydown', event => { if (event.key === 'Escape' && !adShowing) closeResults(); });
 for (const [id, mode] of [['dominationBtn', 'MIN'], ['nonAttackingBtn', 'MAX']]) {
   $(id).addEventListener('click', () => {
     if (gameMode === mode) return;
@@ -729,6 +851,7 @@ $('highlightSwitch').addEventListener('click', () => {
 function syncSound() {
   $('soundSwitch').setAttribute('aria-pressed', String(sound));
   $('soundSwitch').title = sound ? 'Sound on' : 'Sound off';
+  setAdSound(sound);
 }
 $('soundSwitch').addEventListener('click', () => {
   sound = !sound;
