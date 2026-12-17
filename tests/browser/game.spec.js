@@ -344,8 +344,7 @@ test('turning a phone with the results open keeps the ad and both buttons in the
   expect(await page.evaluate(() => window.__shown)).toEqual(['300x250', '320x50']);
   expect(await resultsLayout(page)).toMatchObject({ size: '320x50', filled: 1, boxInView: true, textInView: true, panelScrolls: false });
   // The next visit sizes its box from the window again, not from the last ad.
-  await page.click('#backBtn');
-  await page.click('#clearBtn');
+  await page.click('#playAgainBtn');
   await page.locator('#board').evaluate((board, position) => board.setPosition(position, false), eightQueens);
   await expect.poll(() => page.evaluate(() => window.__shown)).toEqual(['300x250', '320x50', '300x250']);
   expect((await resultsLayout(page)).size).toBe('300x250');
