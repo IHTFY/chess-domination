@@ -683,10 +683,99 @@ let focusBeforeResults = null;
 let resultsKey = null;
 let breakNext = false;
 
+// Dismissing Results reveals the board, piece tray, and Clear right under the button.
+// Hold pointer taps on the play layout briefly so the second tap of a double-tap
+// cannot change the piece, place a piece, or clear a solved board.
+const RESULTS_TAP_GUARD_MS = 400;
+let resultsGuard = null;
+
+function clearResultsTapGuard() {
+  if (!resultsGuard) return;
+  clearTimeout(resultsGuard.timer);
+  resultsGuard.controller.abort();
+  resultsGuard = null;
+}
+
+function startResultsTapGuard() {
+  clearResultsTapGuard();
+  const controller = new AbortController();
+  const { signal } = controller;
+  const guard = {
+    controller,
+    until: performance.now() + RESULTS_TAP_GUARD_MS,
+    swallowedPointerId: null,
+    timer: 0,
+  };
+  const armCleanup = ms => {
+    clearTimeout(guard.timer);
+    guard.timer = setTimeout(clearResultsTapGuard, Math.max(0, ms));
+  };
+  armCleanup(RESULTS_TAP_GUARD_MS);
+  resultsGuard = guard;
+
+  const onLayout = event => event.target instanceof Element && Boolean(event.target.closest('.layout'));
+  const swallow = event => {
+    if (event.cancelable) event.preventDefault();
+    event.stopImmediatePropagation();
+  };
+
+  addEventListener('pointerdown', event => {
+    if (performance.now() < guard.until) {
+      if (!onLayout(event)) return;
+      swallow(event);
+      if (event.isPrimary && event.button === 0) {
+        guard.swallowedPointerId = event.pointerId;
+        // Keep eating the matching click even if the press lifts just after the window.
+        armCleanup(guard.until - performance.now() + 1000);
+      }
+      return;
+    }
+    clearResultsTapGuard();
+  }, { capture: true, signal });
+
+  addEventListener('mousedown', event => {
+    if (performance.now() < guard.until && onLayout(event)) swallow(event);
+  }, { capture: true, signal });
+
+  addEventListener('touchstart', event => {
+    if (performance.now() < guard.until && onLayout(event)) swallow(event);
+  }, { capture: true, passive: false, signal });
+
+  addEventListener('pointerup', event => {
+    if (guard.swallowedPointerId !== event.pointerId) return;
+    armCleanup(Math.max(300, guard.until - performance.now()));
+  }, { capture: true, signal });
+
+  addEventListener('pointercancel', event => {
+    if (guard.swallowedPointerId !== event.pointerId) return;
+    guard.swallowedPointerId = null;
+    const remaining = guard.until - performance.now();
+    if (remaining <= 0) clearResultsTapGuard();
+    else armCleanup(remaining);
+  }, { capture: true, signal });
+
+  addEventListener('click', event => {
+    // Keyboard (Enter/Space) and assistive clicks carry detail 0 and pass straight through.
+    if (!event.detail) return;
+    const active = performance.now() < guard.until;
+    const fromSwallowed = guard.swallowedPointerId !== null
+      && (event.pointerId === undefined || event.pointerId === guard.swallowedPointerId);
+    if (!active && !fromSwallowed) return;
+    if (!onLayout(event)) return;
+    swallow(event);
+    if (fromSwallowed) {
+      guard.swallowedPointerId = null;
+      if (active) armCleanup(guard.until - performance.now());
+      else clearResultsTapGuard();
+    }
+  }, { capture: true, signal });
+}
+
 // The results replace the board and its controls, so the ad has no pop-up or backdrop around it
 // and nothing to cover it. The header buttons, the update toast and the ad beside the board are
 // out of sight meanwhile.
 function openResults(key) {
+  clearResultsTapGuard();
   focusBeforeResults = board.shadowRoot?.activeElement ?? document.activeElement;
   resultsKey = key;
   document.querySelector('.layout').hidden = true;
@@ -700,7 +789,7 @@ function openResults(key) {
   $('playAgainBtn').focus();
 }
 
-function closeResults() {
+function closeResults({ guard = false } = {}) {
   if (results.hidden) return;
   resultsKey = null;
   breakNext = false;
@@ -709,6 +798,8 @@ function closeResults() {
   document.querySelector('.layout').hidden = false;
   $('app').classList.remove('on-results');
   fitPlayAd(true);
+  if (guard) startResultsTapGuard();
+  else clearResultsTapGuard();
   focusBeforeResults?.focus();
 }
 
@@ -816,13 +907,19 @@ $('exampleBtn').addEventListener('click', () => {
 });
 const clearBoard = () => { cancelDrag(); board.clear(false); newPlayAd(); };
 $('clearBtn').addEventListener('click', clearBoard);
-$('playAgainBtn').addEventListener('click', () => {
-  const go = () => { closeResults(); clearBoard(); };
+$('playAgainBtn').addEventListener('click', event => {
+  const fromPointer = event.detail > 0;
+  let adStarted = false;
+  const go = () => {
+    closeResults({ guard: fromPointer && !adStarted });
+    clearBoard();
+  };
   if (!breakNext) return go();
   const key = resultsKey;
   breakThen({
     here: () => !results.hidden && resultsKey === key,
     pause: () => {
+      adStarted = true;
       silenceForAd(true);
       // So no key press reaches the button under the ad.
       document.activeElement?.blur();
@@ -831,7 +928,7 @@ $('playAgainBtn').addEventListener('click', () => {
     go,
   });
 });
-$('backBtn').addEventListener('click', closeResults);
+$('backBtn').addEventListener('click', event => closeResults({ guard: event.detail > 0 }));
 addEventListener('keydown', event => { if (event.key === 'Escape' && !adShowing) closeResults(); });
 for (const [id, mode] of [['dominationBtn', 'MIN'], ['nonAttackingBtn', 'MAX']]) {
   $(id).addEventListener('click', () => {
