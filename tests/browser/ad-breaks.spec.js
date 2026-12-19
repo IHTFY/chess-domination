@@ -256,6 +256,63 @@ test('sound is paused and silenced during a full-screen ad, then restored to the
   expect(await page.evaluate(() => window.__played)).toEqual([]);
 });
 
+test('keys never reach a results button under a full-screen ad, but work once an ad blocker hides it', async ({ page }) => {
+  await withBreaks(page);
+  await ready(page);
+
+  await solveQueens(page);
+  await expect.poll(() => page.evaluate(() => window.__shown?.length)).toBe(1);
+  await page.click('#playAgainBtn');
+  await expect(page.locator('#solvedPanel')).toBeHidden();
+
+  await breakDue(page);
+  await solveQueens(page);
+  await page.click('#playAgainBtn');
+  await breakCall(page, 'start');
+  // The ad covers the whole page from outside #app, as the real one does.
+  await page.evaluate(() => {
+    const ad = document.createElement('div');
+    ad.id = 'fake-ad';
+    ad.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:#000';
+    document.body.append(ad);
+  });
+  await page.waitForTimeout(2100);
+
+  for (const id of ['#backBtn', '#playAgainBtn']) {
+    await page.locator(id).focus();
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Space');
+  }
+  await expect(page.locator('#solvedPanel')).toBeVisible();
+  expect(await page.locator('#board').evaluate(board => board.position)).toEqual(eightQueens);
+
+  // An ad blocker hides the ad and the loader never says it ended: the keyboard still gets out.
+  await page.evaluate(() => { document.getElementById('fake-ad').style.display = 'none'; });
+  await page.locator('#backBtn').focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#solvedPanel')).toBeHidden();
+  expect(await page.locator('#board').evaluate(board => board.position)).toEqual(eightQueens);
+});
+
+test('a tap on a results button still gets out once an ad blocker hides the ad', async ({ page }) => {
+  await withBreaks(page);
+  await ready(page);
+
+  await solveQueens(page);
+  await expect.poll(() => page.evaluate(() => window.__shown?.length)).toBe(1);
+  await page.click('#playAgainBtn');
+  await expect(page.locator('#solvedPanel')).toBeHidden();
+
+  await breakDue(page);
+  await solveQueens(page);
+  await page.click('#playAgainBtn');
+  await breakCall(page, 'start');
+  await page.waitForTimeout(2100);
+  await page.click('#playAgainBtn');
+  await expect(page.locator('#solvedPanel')).toBeHidden();
+  expect(await page.locator('#board').evaluate(board => board.position)).toEqual({});
+});
+
 test('leaving results before the ad starts refuses the ad and leaves the solved board intact', async ({ page }) => {
   await withBreaks(page);
   await ready(page);

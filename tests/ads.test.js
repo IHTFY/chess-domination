@@ -769,15 +769,25 @@ const game = () => {
   };
 };
 
-/** A click inside or outside #app, on a button or beside one; true when not swallowed. */
-function click({ inApp = true, button = true } = {}) {
+/**
+ * A click inside or outside #app, on a button or beside one; true when not swallowed. A key
+ * press (`key`) clicks with no `detail`; `covered` puts something else on top of the button.
+ */
+function click({ inApp = true, button = true, key = false, covered = false } = {}) {
   let received = true;
   let defaultPrevented = false;
+  const buttonEl = {
+    getBoundingClientRect: () => ({ left: 10, top: 20, width: 100, height: 40 }),
+    contains: el => el === buttonEl,
+  };
+  const ad = {};
+  document.elementFromPoint = (x, y) => (x === 60 && y === 40 && !covered ? buttonEl : ad);
   const event = {
+    detail: key ? 0 : 1,
     target: {
       closest: selector => {
         if (selector === '#app') return inApp ? {} : null;
-        if (selector === 'button') return button ? {} : null;
+        if (selector === 'button') return button ? buttonEl : null;
         return null;
       },
     },
@@ -894,6 +904,33 @@ test('when the ad does not cover the game, a later button press takes over; clic
   ads.ready = false;
   breakThen(g);
   assert.deepEqual(g.log, ['pause', 'resume', 'go']);
+});
+
+test('a key press on a button the ad still covers never ends the wait; one on an uncovered button does', async () => {
+  let now = 5000;
+  mock.method(performance, 'now', () => now);
+  const ads = breakLoader();
+  const { breakThen } = await loadAds();
+  const g = game();
+  breakThen(g);
+  ads.ask.beforeAd();
+  now = 9000;
+  assert.equal(click({ key: true, covered: true }), false, 'Tab and Enter cannot reach a button under the ad');
+  assert.equal(click({ key: true, covered: true }), false);
+  assert.deepEqual(g.log, ['pause'], 'sound stays off and the new puzzle still waits');
+  ads.ask.afterAd();
+  ads.finish(true);
+  await tick();
+  assert.deepEqual(g.log, ['pause', 'resume', 'go']);
+
+  // An ad blocker hid the ad and the loader never answers: a keyboard player is not stuck.
+  ads.ready = true;
+  const g2 = game();
+  breakThen(g2);
+  ads.ask.beforeAd();
+  now = 20000;
+  assert.equal(click({ key: true }), true);
+  assert.deepEqual(g2.log, ['pause', 'resume']);
 });
 
 test('a player who left before the ad started gets none and their screen works at once', async () => {

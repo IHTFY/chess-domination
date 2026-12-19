@@ -112,11 +112,22 @@ const AD_COVERS_MS = 2000;
 let onBreak = false;
 
 /**
+ * Whether `button` is on top at its center, so no ad covers it. A tap or mouse click lands on
+ * whatever is on top, so its target is; a key press (no `detail`) reaches the focused button
+ * even under an ad, so look.
+ */
+function onTop(button, event) {
+  if (event.detail > 0) return true;
+  const { left, top, width, height } = button.getBoundingClientRect();
+  return button.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+}
+
+/**
  * Shows a full-screen ad, if one is ready, and then calls `go`; with none it calls it at once.
  * `pause` runs as the ad starts and `resume` as it ends. If the player has left by then
  * (`here` is false), the ad is refused, or `go` is skipped. Until the ad covers the game, the
- * game takes no clicks. If it turns out not to cover it, the next button pressed ends the wait
- * and does its own work instead of `go`.
+ * game takes no clicks. If it turns out not to cover it, the next press of a button the ad
+ * doesn't cover ends the wait and does its own work instead of `go`.
  */
 function breakThen({ here, pause, resume, go }) {
   if (onBreak) return;
@@ -137,10 +148,11 @@ function breakThen({ here, pause, resume, go }) {
     if (!target?.closest?.('#app')) return;
     // The player already left the results screen: let their current screen work at once.
     if (!here()) return;
-    if (started === undefined || performance.now() - started < AD_COVERS_MS) {
+    const button = target.closest('button');
+    if (started === undefined || performance.now() - started < AD_COVERS_MS || (button && !onTop(button, event))) {
       event.stopPropagation();
       event.preventDefault();
-    } else if (target.closest('button')) end(false);
+    } else if (button) end(false);
   };
   addEventListener('click', onClick, { capture: true });
   Promise.resolve(window.ihtfyAds.adBreak({
