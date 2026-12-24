@@ -10,7 +10,7 @@
   "display_override": ["standalone", "minimal-ui"],
   "orientation": "any",
   "background_color": "#fcf1e0",
-  "theme_color": "#fcf1e0",
+  "theme_color": "#1a1016",
   "categories": [
     "games",
     "puzzle"

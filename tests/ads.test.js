@@ -13,7 +13,7 @@ const box = { offsetWidth: 300 };
 // The ad code lives in main.js between markers; a fresh copy per test starts without a loader request.
 const adsSource = readFileSync(new URL('../scripts/main.js', import.meta.url), 'utf8')
   .match(/\/\/ ads:start\n([\s\S]*?)\/\/ ads:end/)[1];
-const loadAds = async () => new Function(`${adsSource}\nreturn { showAd, loadForBuyer, startPlayAd, newPlayAd, setUpPlayAd, showScreenAd, refitScreenAd, clearScreenAd, fitPlayAd };`)();
+const loadAds = async () => new Function(`${adsSource}\nreturn { showAd, loadForBuyer, startPlayAd, newPlayAd, setUpPlayAd, showScreenAd, refitScreenAd, clearScreenAd, fitPlayAd, setAdSound, breakDue, breakThen };`)();
 const tick = () => new Promise(resolve => setTimeout(resolve));
 
 beforeEach(() => {
@@ -25,6 +25,12 @@ beforeEach(() => {
   railSize = [160, 600];
   fitsSizes = undefined;
   globalThis.addEventListener = (type, fn) => (listeners[type] ??= []).push(fn);
+  globalThis.removeEventListener = (type, fn) => {
+    const list = listeners[type];
+    if (!list) return;
+    const index = list.indexOf(fn);
+    if (index !== -1) list.splice(index, 1);
+  };
   // Record script tags instead of fetching them.
   globalThis.document = {
     createElement: () => {
@@ -53,6 +59,7 @@ afterEach(() => {
   mock.restoreAll();
   mock.timers.reset();
   delete globalThis.addEventListener;
+  delete globalThis.removeEventListener;
   delete globalThis.document;
   delete globalThis.window;
   delete globalThis.localStorage;
@@ -730,4 +737,248 @@ test('a rejected token asks no ad for a results screen that closed meanwhile', a
   added[0].fire('load');
   await tick();
   assert.deepEqual(shown, []);
+});
+
+/** A loader with break support, recording calls; `ask` holds the last break asked for. */
+function breakLoader({ ready = true } = {}) {
+  const ads = { calls: [], ready };
+  window.ihtfyAds = {
+    show: (_, key) => ads.calls.push(key),
+    prepareBreaks: options => ads.calls.push(options),
+    breakReady: () => ads.ready,
+    adBreak: options => {
+      ads.ask = options;
+      return new Promise((resolve, reject) => {
+        ads.finish = resolve;
+        ads.fail = reject;
+      });
+    },
+  };
+  return ads;
+}
+
+/** A game that records what a break does to it. */
+const game = () => {
+  const log = [];
+  return {
+    log,
+    here: () => true,
+    pause: () => log.push('pause'),
+    resume: () => log.push('resume'),
+    go: () => log.push('go'),
+  };
+};
+
+/**
+ * A click inside or outside #app, on a button or beside one; true when not swallowed. A key
+ * press (`key`) clicks with no `detail`; `covered` puts something else on top of the button.
+ */
+function click({ inApp = true, button = true, key = false, covered = false } = {}) {
+  let received = true;
+  let defaultPrevented = false;
+  const buttonEl = {
+    getBoundingClientRect: () => ({ left: 10, top: 20, width: 100, height: 40 }),
+    contains: el => el === buttonEl,
+  };
+  const ad = {};
+  document.elementFromPoint = (x, y) => (x === 60 && y === 40 && !covered ? buttonEl : ad);
+  const event = {
+    detail: key ? 0 : 1,
+    target: {
+      closest: selector => {
+        if (selector === '#app') return inApp ? {} : null;
+        if (selector === 'button') return button ? buttonEl : null;
+        return null;
+      },
+    },
+    stopPropagation: () => { received = false; },
+    preventDefault: () => { defaultPrevented = true; },
+  };
+  for (const fn of [...(listeners.click ?? [])]) fn(event);
+  assert.equal(defaultPrevented, !received, 'a swallowed click opens no link either');
+  return received;
+}
+
+test('full-screen ads are prepared before the first box is shown, with the game\'s sound', async () => {
+  const ads = breakLoader();
+  const { showAd, setAdSound } = await loadAds();
+  setAdSound(false);
+  assert.deepEqual(ads.calls, []);
+  showAd(box, 'a');
+  added[0].fire('load');
+  await tick();
+  assert.deepEqual(ads.calls, [{ sound: false }, 'a']);
+  setAdSound(true);
+  assert.deepEqual(ads.calls.at(-1), { sound: true });
+});
+
+test('a buyer\'s startup load prepares no full-screen ad, even when sound changes', async () => {
+  const ads = breakLoader();
+  window.ihtfyAds.adFree = async () => true;
+  stored.set('ihtfy-ad-free', 'token');
+  const { loadForBuyer, setUpPlayAd, setAdSound } = await loadAds();
+  setUpPlayAd(rail());
+  loadForBuyer();
+  added[0].fire('load');
+  await tick();
+  setAdSound(false);
+  setAdSound(true);
+  assert.deepEqual(ads.calls, []);
+});
+
+test('a blocker that answers with an empty loader asks for no ad and does not break setAdSound', async () => {
+  window.ihtfyAds = undefined;
+  const { showAd, setAdSound } = await loadAds();
+  const shows = showAd(box, 'a');
+  added[0].fire('load');
+  assert.equal(await shows, false);
+  setAdSound(false);
+});
+
+test('the next puzzle starts at once with no loader, an older one, or no break ready', async () => {
+  const { breakThen, breakDue } = await loadAds();
+  for (const loader of [undefined, { show() {} }, { breakReady: () => true }, { breakReady: () => false, adBreak() {} }]) {
+    window.ihtfyAds = loader;
+    const g = game();
+    breakThen(g);
+    assert.equal(breakDue(), false);
+    assert.deepEqual(g.log, ['go']);
+  }
+});
+
+test('an ad pauses the game, then resumes it and goes on, once', async () => {
+  const ads = breakLoader();
+  const { breakThen } = await loadAds();
+  const g = game();
+  breakThen(g);
+  breakThen(g);
+  assert.equal(ads.ask.type, 'next');
+  assert.equal(ads.ask.name, 'play-again');
+  assert.deepEqual(g.log, []);
+  ads.ask.beforeAd();
+  assert.deepEqual(g.log, ['pause']);
+  ads.ask.afterAd();
+  ads.finish(true);
+  await tick();
+  assert.deepEqual(g.log, ['pause', 'resume', 'go']);
+});
+
+test('a break that shows no ad or rejects goes on without pausing', async () => {
+  const ads = breakLoader();
+  const { breakThen } = await loadAds();
+  const g1 = game();
+  breakThen(g1);
+  ads.finish(false);
+  await tick();
+  assert.deepEqual(g1.log, ['go']);
+
+  const g2 = game();
+  breakThen(g2);
+  ads.fail(new Error('boom'));
+  await tick();
+  assert.deepEqual(g2.log, ['go']);
+});
+
+test('when the ad does not cover the game, a later button press takes over; clicks outside #app pass through', async () => {
+  let now = 5000;
+  mock.method(performance, 'now', () => now);
+  const ads = breakLoader();
+  const { breakThen } = await loadAds();
+  const g = game();
+  breakThen(g);
+  assert.equal(click({ inApp: false }), true, 'ad overlay clicks outside #app are never swallowed');
+  assert.equal(click(), false, 'no game button works while Google answers');
+  ads.ask.beforeAd();
+  now = 6900;
+  assert.equal(click(), false);
+  assert.equal(click({ inApp: false }), true);
+  now = 7000;
+  assert.equal(click({ button: false }), true);
+  assert.deepEqual(g.log, ['pause']);
+  assert.equal(click(), true);
+  assert.deepEqual(g.log, ['pause', 'resume']);
+  ads.ask.afterAd();
+  ads.finish(true);
+  await tick();
+  assert.deepEqual(g.log, ['pause', 'resume']);
+  ads.ready = false;
+  breakThen(g);
+  assert.deepEqual(g.log, ['pause', 'resume', 'go']);
+});
+
+test('a key press on a button the ad still covers never ends the wait; one on an uncovered button does', async () => {
+  let now = 5000;
+  mock.method(performance, 'now', () => now);
+  const ads = breakLoader();
+  const { breakThen } = await loadAds();
+  const g = game();
+  breakThen(g);
+  ads.ask.beforeAd();
+  now = 9000;
+  assert.equal(click({ key: true, covered: true }), false, 'Tab and Enter cannot reach a button under the ad');
+  assert.equal(click({ key: true, covered: true }), false);
+  assert.deepEqual(g.log, ['pause'], 'sound stays off and the new puzzle still waits');
+  ads.ask.afterAd();
+  ads.finish(true);
+  await tick();
+  assert.deepEqual(g.log, ['pause', 'resume', 'go']);
+
+  // An ad blocker hid the ad and the loader never answers: a keyboard player is not stuck.
+  ads.ready = true;
+  const g2 = game();
+  breakThen(g2);
+  ads.ask.beforeAd();
+  now = 20000;
+  assert.equal(click({ key: true }), true);
+  assert.deepEqual(g2.log, ['pause', 'resume']);
+});
+
+test('a player who left before the ad started gets none and their screen works at once', async () => {
+  const ads = breakLoader();
+  const { breakThen } = await loadAds();
+  const g = { ...game(), here: () => false };
+  breakThen(g);
+  assert.equal(click(), true, 'the screen they went to works at once');
+  assert.equal(ads.ask.beforeAd(), false);
+  ads.finish(false);
+  await tick();
+  assert.deepEqual(g.log, []);
+  assert.equal(click(), true);
+});
+
+test('a player who left after the ad started still gets sound restored without starting a new puzzle', async () => {
+  const ads = breakLoader();
+  const { breakThen } = await loadAds();
+  let stillHere = true;
+  const g = { ...game(), here: () => stillHere };
+  breakThen(g);
+  ads.ask.beforeAd();
+  assert.deepEqual(g.log, ['pause']);
+  stillHere = false;
+  ads.ask.afterAd();
+  ads.finish(true);
+  await tick();
+  assert.deepEqual(g.log, ['pause', 'resume']);
+});
+
+test('the results screen skips its display ad when a break is due and stays without one on resize', async () => {
+  document.documentElement.classList.delete('ad-free');
+  railSize = [300, 250];
+  const { showScreenAd, refitScreenAd } = await loadAds();
+  const results = screen();
+  showScreenAd('results', results, 'a', { breakNext: true });
+  assert.equal(results.classList.has('ad-left-out'), true);
+  assert.equal(added.length, 0);
+  assert.deepEqual(shown, []);
+  refitScreenAd(results);
+  await settle();
+  assert.equal(results.classList.has('ad-left-out'), true);
+  assert.equal(added.length, 0);
+  assert.deepEqual(shown, []);
+  // A later visit without a break shows its ad again.
+  showScreenAd('results', results, 'b', { breakNext: false });
+  assert.equal(results.classList.has('ad-left-out'), false);
+  added[0].fire('load');
+  await tick();
+  assert.deepEqual(shown, [[results.box, 'b']]);
 });
