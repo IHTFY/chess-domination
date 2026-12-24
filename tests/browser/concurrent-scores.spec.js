@@ -511,6 +511,7 @@ test('a legacy tab whose upgrade write failed keeps cleared bests out of storage
   const legacy = await context.newPage();
   const clearer = await context.newPage();
   await legacy.addInitScript(() => {
+    addEventListener('storage', event => event.stopImmediatePropagation(), true);
     if (!localStorage.getItem('scores')) {
       localStorage.setItem('scores', JSON.stringify({ resets: 0, MAX: { Q: { pb: 3 } } }));
     }
@@ -523,7 +524,6 @@ test('a legacy tab whose upgrade write failed keeps cleared bests out of storage
   });
   await legacy.goto('/');
   await legacy.waitForFunction(() => document.querySelector('#board')?.sparePieces);
-  await legacy.evaluate(() => addEventListener('storage', event => event.stopImmediatePropagation(), true));
   await clearer.goto('/');
   await clearer.evaluate(() => localStorage.clear());
   await clearer.close();
@@ -584,6 +584,7 @@ test('a reset that failed against cleared storage keeps a best written later by 
   const tab = await context.newPage();
   const other = await context.newPage();
   const clearer = await context.newPage();
+  await tab.addInitScript(() => addEventListener('storage', event => { if (window.missEvents) event.stopImmediatePropagation(); }, true));
   for (const page of [tab, other]) {
     await page.goto('/');
     await page.waitForFunction(() => document.querySelector('#board')?.sparePieces && localStorage.getItem('scores'));
@@ -596,7 +597,7 @@ test('a reset that failed against cleared storage keeps a best written later by 
   await clearer.close();
   for (const page of [tab, other]) await page.evaluate(() => window.clearSeen);
   await failScoreWrites(tab);
-  await tab.evaluate(() => addEventListener('storage', event => event.stopImmediatePropagation(), true));
+  await tab.evaluate(() => { window.missEvents = true; });
   await tab.click('#statsBtn');
   await tab.click('#resetBtn');
   await tab.click('#confirmReset');
@@ -704,4 +705,208 @@ test('a clear storage event still clears unwritten scores when reading storage f
     const saved = JSON.parse(localStorage.getItem('scores'));
     return { rook: saved.MAX.R.pb, bishop: saved.MAX.B.pb };
   })).toEqual({ rook: 1, bishop: 0 });
+});
+
+// Opens one tab whose storage and storage events the test drives by hand. A browser gives no way to hold back a
+// storage event, so these tests change storage from the tab itself (which sends it no event) and deliver the
+// event when the case calls for it.
+const openLab = async ({ page, context, baseURL }) => {
+  await context.route('**/*', route => new URL(route.request().url()).origin === baseURL ? route.continue() : route.abort());
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/');
+  await page.waitForFunction(() => document.querySelector('#board')?.sparePieces && JSON.parse(localStorage.getItem('scores'))?.generation);
+  await page.evaluate(() => {
+    const { getItem, setItem } = Storage.prototype;
+    let readsFail = false;
+    let writesFail = false;
+    Storage.prototype.getItem = function (key) {
+      if (readsFail && key === 'scores') throw new DOMException('Storage blocked', 'SecurityError');
+      return getItem.call(this, key);
+    };
+    Storage.prototype.setItem = function (key, value) {
+      if (writesFail && key === 'scores') throw new DOMException('Storage full', 'QuotaExceededError');
+      return setItem.call(this, key, value);
+    };
+    window.lab = {
+      failReads: on => { readsFail = on; },
+      failWrites: on => { writesFail = on; },
+      place: position => {
+        document.querySelector('#board').setPosition(position, false);
+        return navigator.locks.request('chess-domination-scores', () => {});
+      },
+      // Another tab's save. Returns the event it sends, to deliver now or later.
+      otherSaves: (generation, MAX, resets = 0) => {
+        const oldValue = getItem.call(localStorage, 'scores');
+        const newValue = JSON.stringify({ resets, generation, MAX });
+        setItem.call(localStorage, 'scores', newValue);
+        return { key: 'scores', oldValue, newValue, storageArea: localStorage };
+      },
+      otherClears: () => {
+        localStorage.clear();
+        return { key: null, oldValue: null, newValue: null, storageArea: localStorage };
+      },
+      hear: event => dispatchEvent(new StorageEvent('storage', event)),
+      saved: () => {
+        const { MAX } = JSON.parse(getItem.call(localStorage, 'scores'));
+        return Object.fromEntries(Object.entries(MAX).filter(([, { pb }]) => pb).map(([piece, { pb }]) => [piece, pb]));
+      },
+    };
+  });
+};
+
+const resetScores = async page => {
+  await page.click('#statsBtn');
+  await page.click('#resetBtn');
+  await page.click('#confirmReset');
+  await page.evaluate(() => navigator.locks.request('chess-domination-scores', () => {}));
+  await page.keyboard.press('Escape');
+};
+
+const expectBests = async (page, bests) => {
+  for (const piece of ['queen', 'rook', 'bishop', 'knight']) {
+    await expect(page.locator(`#${piece}Best`), piece).toHaveText(String(bests[piece] ?? '–'));
+  }
+};
+
+// The tab learns that storage is empty from its own read, before the notice of that clear arrives.
+for (const reset of [false, true]) {
+  test(`a late notice of a clear this tab already found keeps a best earned since${reset ? ' a failed reset' : ''}`, async ({ page, context, baseURL }) => {
+    await openLab({ page, context, baseURL });
+    await page.evaluate(async () => {
+      await window.lab.place({ a1: 'wQ', b3: 'wQ', c5: 'wQ' });
+      window.lab.failWrites(true);
+      window.lateNotice = window.lab.otherClears();
+    });
+    if (reset) await resetScores(page);
+    await page.evaluate(async () => {
+      await window.lab.place({ a1: 'wB' });
+      window.lab.hear(window.lateNotice);
+    });
+    await expectBests(page, { bishop: 1 });
+    // Another tab's first save after the clear joins it, and it reaches storage once writes work again.
+    await page.evaluate(() => window.lab.hear(window.lab.otherSaves('after', { R: { pb: 1 } })));
+    await expectBests(page, { rook: 1, bishop: 1 });
+    await page.evaluate(() => { window.lab.failWrites(false); return window.lab.place({}); });
+    expect(await page.evaluate(() => window.lab.saved())).toEqual({ R: 1, B: 1 });
+  });
+
+  test(`a second clear removes a best earned since the first${reset ? ' and a failed reset' : ''}`, async ({ page, context, baseURL }) => {
+    await openLab({ page, context, baseURL });
+    await page.evaluate(async () => {
+      await window.lab.place({ a1: 'wQ', b3: 'wQ', c5: 'wQ' });
+      window.lab.failWrites(true);
+      window.lab.hear(window.lab.otherClears());
+    });
+    if (reset) await resetScores(page);
+    await page.evaluate(() => window.lab.place({ a1: 'wB' }));
+    await expectBests(page, { bishop: 1 });
+    await page.evaluate(() => window.lab.hear(window.lab.otherClears()));
+    await expectBests(page, {});
+    await page.evaluate(() => { window.lab.failWrites(false); return window.lab.place({}); });
+    expect(await page.evaluate(() => window.lab.saved())).toEqual({});
+  });
+}
+
+test('late events from before a clear this tab already found keep a best earned since', async ({ page, context, baseURL }) => {
+  await openLab({ page, context, baseURL });
+  await page.evaluate(async () => {
+    const { lab } = window;
+    lab.failWrites(true);
+    const late = [lab.otherSaves('before', { Q: { pb: 3 } }), lab.otherClears()];
+    await lab.place({ a1: 'wB' });
+    late.push(lab.otherSaves('after', { R: { pb: 1 } }));
+    for (const event of late) lab.hear(event);
+  });
+  await expectBests(page, { rook: 1, bishop: 1 });
+});
+
+test('a best earned after a failed reset and an unreadable clear survives the first save from another tab', async ({ page, context, baseURL }) => {
+  await openLab({ page, context, baseURL });
+  await page.evaluate(async () => {
+    await window.lab.place({ a1: 'wQ', b3: 'wQ', c5: 'wQ' });
+    window.lab.failWrites(true);
+  });
+  await resetScores(page);
+  await page.evaluate(async () => {
+    const { lab } = window;
+    await lab.place({ a1: 'wN', a2: 'wN' });
+    lab.failReads(true);
+    lab.hear(lab.otherClears());
+    await lab.place({ a1: 'wB' });
+    lab.failReads(false);
+    lab.hear(lab.otherSaves('after', { R: { pb: 1 } }));
+  });
+  // The knights were on the board before the clear, so only the bishop and the other tab's rook count.
+  await expectBests(page, { rook: 1, bishop: 1 });
+  await page.evaluate(() => { window.lab.failWrites(false); return window.lab.place({}); });
+  expect(await page.evaluate(() => window.lab.saved())).toEqual({ R: 1, B: 1 });
+});
+
+test('a late clear notice during unreadable storage does not undo a failed reset', async ({ page, context, baseURL }) => {
+  await openLab({ page, context, baseURL });
+  // The clear came before the save the reset is about, but its notice arrives after the reset.
+  await page.evaluate(() => {
+    window.lateNotice = window.lab.otherClears();
+    window.lab.hear(window.lab.otherSaves('after', { Q: { pb: 3 } }));
+    window.lab.failWrites(true);
+  });
+  await expectBests(page, { queen: 3 });
+  await resetScores(page);
+  await page.evaluate(async () => {
+    const { lab } = window;
+    lab.failReads(true);
+    lab.hear(window.lateNotice);
+    lab.failReads(false);
+    lab.failWrites(false);
+    await lab.place({ a1: 'wB' });
+  });
+  await expectBests(page, { bishop: 1 });
+  expect(await page.evaluate(() => window.lab.saved())).toEqual({ B: 1 });
+});
+
+test('a clear of session storage leaves the scores alone', async ({ page, context, baseURL }) => {
+  await openLab({ page, context, baseURL });
+  await page.evaluate(async () => {
+    const { lab } = window;
+    lab.failWrites(true);
+    lab.hear(lab.otherClears());
+    await lab.place({ a1: 'wB' });
+    lab.hear({ key: null, oldValue: null, newValue: null, storageArea: sessionStorage });
+  });
+  await expectBests(page, { bishop: 1 });
+});
+
+test('accepted limit: a tab that never got the notice of one clear keeps an unsaved best through the next', async ({ page, context, baseURL }) => {
+  await openLab({ page, context, baseURL });
+  await page.evaluate(async () => {
+    const { lab } = window;
+    lab.failWrites(true);
+    // The tab finds storage empty by reading; the notice is lost, as it is while a tab is suspended.
+    lab.otherClears();
+    await lab.place({ a1: 'wB' });
+    // The next clear's notice looks exactly like the lost one arriving late, so the best stays.
+    lab.hear(lab.otherClears());
+  });
+  await expectBests(page, { bishop: 1 });
+  // A clear after that is certain to be a new one.
+  await page.evaluate(() => window.lab.hear(window.lab.otherClears()));
+  await expectBests(page, {});
+});
+
+test('accepted limit: a late clear notice during unreadable storage drops a best that was never saved', async ({ page, context, baseURL }) => {
+  await openLab({ page, context, baseURL });
+  await page.evaluate(async () => {
+    const { lab } = window;
+    const lateNotice = lab.otherClears();
+    lab.hear(lab.otherSaves('after', { R: { pb: 1 } }));
+    lab.failWrites(true);
+    await lab.place({ a1: 'wB' });
+    // Without a look at storage the tab can't tell that the clear came before the rook was saved.
+    lab.failReads(true);
+    lab.hear(lateNotice);
+  });
+  await expectBests(page, {});
+  // What was saved comes back as soon as storage can be read.
+  await page.evaluate(() => { window.lab.failReads(false); return window.lab.place({}); });
+  await expectBests(page, { rook: 1 });
 });

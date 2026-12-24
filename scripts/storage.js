@@ -93,6 +93,9 @@ export const readScores = () => {
   return scores;
 };
 
+// The generation id in the text of a save, or undefined when it has none.
+export const savedGeneration = text => parseJSON(text)?.generation;
+
 export const newGeneration = () => Math.random().toString(36).slice(2);
 
 // The reset count tells generations apart when either side has no id yet. Cleared storage is a new
