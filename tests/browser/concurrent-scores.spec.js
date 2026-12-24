@@ -864,16 +864,49 @@ test('a late clear notice during unreadable storage does not undo a failed reset
   expect(await page.evaluate(() => window.lab.saved())).toEqual({ B: 1 });
 });
 
-test('a clear of session storage leaves the scores alone', async ({ page, context, baseURL }) => {
+test('a save made after a clear whose notice was lost joins a best earned since', async ({ page, context, baseURL }) => {
   await openLab({ page, context, baseURL });
   await page.evaluate(async () => {
     const { lab } = window;
     lab.failWrites(true);
+    lab.otherClears();
+    await lab.place({ a1: 'wB' });
+    lab.hear(lab.otherSaves('after', { R: { pb: 1 } }));
+  });
+  await expectBests(page, { rook: 1, bishop: 1 });
+});
+
+test('a clear notice that arrives after this tab saved is not held against the next clear', async ({ page, context, baseURL }) => {
+  await openLab({ page, context, baseURL });
+  await page.evaluate(async () => {
+    const { lab } = window;
+    const lateNotice = lab.otherClears();
+    await lab.place({ a1: 'wR' });
+    lab.hear(lateNotice);
+    lab.failWrites(true);
     lab.hear(lab.otherClears());
     await lab.place({ a1: 'wB' });
-    lab.hear({ key: null, oldValue: null, newValue: null, storageArea: sessionStorage });
+    lab.hear(lab.otherClears());
   });
-  await expectBests(page, { bishop: 1 });
+  await expectBests(page, {});
+});
+
+test('a clear settles a failed reset over a save without an id', async ({ page, context, baseURL }) => {
+  await openLab({ page, context, baseURL });
+  await page.evaluate(() => {
+    const { lab } = window;
+    lab.failWrites(true);
+    lab.hear(lab.otherSaves(undefined, { Q: { pb: 3 } }));
+  });
+  await expectBests(page, { queen: 3 });
+  await resetScores(page);
+  await page.evaluate(async () => {
+    const { lab } = window;
+    lab.hear(lab.otherClears());
+    lab.hear(lab.otherSaves('after', { R: { pb: 1 } }));
+    await lab.place({ a1: 'wB' });
+  });
+  await expectBests(page, { rook: 1, bishop: 1 });
 });
 
 test('accepted limit: a tab that never got the notice of one clear keeps an unsaved best through the next', async ({ page, context, baseURL }) => {
@@ -888,7 +921,7 @@ test('accepted limit: a tab that never got the notice of one clear keeps an unsa
     lab.hear(lab.otherClears());
   });
   await expectBests(page, { bishop: 1 });
-  // A clear after that is certain to be a new one.
+  // A clear after that is certain to be a new one. Until then, the best would be saved once writes work again.
   await page.evaluate(() => window.lab.hear(window.lab.otherClears()));
   await expectBests(page, {});
 });
@@ -909,4 +942,42 @@ test('accepted limit: a late clear notice during unreadable storage drops a best
   // What was saved comes back as soon as storage can be read.
   await page.evaluate(() => { window.lab.failReads(false); return window.lab.place({}); });
   await expectBests(page, { rook: 1 });
+});
+
+test('accepted limit: a reset that fails while storage is unreadable after a clear gives way to what is stored', async ({ page, context, baseURL }) => {
+  await openLab({ page, context, baseURL });
+  await page.evaluate(() => {
+    const { lab } = window;
+    lab.hear(lab.otherClears());
+    lab.failReads(true);
+    lab.failWrites(true);
+    // The tab can't read this save, so it can't tell later whether the save came before or after the reset.
+    lab.hear(lab.otherSaves('after', { R: { pb: 1 } }));
+  });
+  await resetScores(page);
+  await page.evaluate(async () => {
+    const { lab } = window;
+    lab.failReads(false);
+    lab.failWrites(false);
+    await lab.place({ a1: 'wB' });
+  });
+  // Bringing the rook back can be undone with another Reset. Erasing it could not.
+  expect(await page.evaluate(() => window.lab.saved())).toEqual({ R: 1, B: 1 });
+});
+
+test('accepted limit: an unsaved best outlives a reset another tab could not write to empty storage', async ({ context, baseURL }) => {
+  const [holder, resetter] = [await context.newPage(), await context.newPage()];
+  for (const page of [holder, resetter]) await openLab({ page, context, baseURL });
+  await holder.evaluate(async () => {
+    const { lab } = window;
+    lab.failWrites(true);
+    lab.hear(lab.otherClears());
+    await lab.place({ a1: 'wB' });
+  });
+  await resetter.evaluate(() => window.lab.failWrites(true));
+  await expect.poll(() => resetter.evaluate(() => localStorage.getItem('scores'))).toBeNull();
+  await resetScores(resetter);
+  await resetter.evaluate(() => { window.lab.failWrites(false); return window.lab.place({ a1: 'wR' }); });
+  // The reset left no trace, so the rook's save looks like any first save after the clear.
+  await expectBests(holder, { rook: 1, bishop: 1 });
 });

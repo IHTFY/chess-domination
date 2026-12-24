@@ -1015,7 +1015,8 @@ $('confirmReset').addEventListener('click', () => {
     const resets = Math.max(scores.resets, base.resets) + 1;
     const next = { ...structuredClone(defaultScores), resets, generation: newGeneration() };
     const written = writeStored('scores', JSON.stringify(next));
-    // With storage already empty there are no stored scores to replace later, so a failed write leaves nothing pending.
+    // With storage empty, as far as this tab knows, there are no stored scores to replace later, so a failed write
+    // leaves nothing pending.
     resetBase = written || base.cleared ? null : base;
     takeScores(!written && base.cleared ? clearedScores() : next);
     renderScores(board.position);
@@ -1031,11 +1032,6 @@ $('confirmReset').addEventListener('click', () => {
 // knows of. Anything else replaces the scores: without an id this tab can't tell a newer save from one made after a clear.
 addEventListener('storage', event => {
   if (event.key !== 'scores' && event.key !== null) return;
-  try {
-    if (event.storageArea && event.storageArea !== localStorage) return;
-  } catch {
-    // Blocked storage cannot match localStorage directly; continue to readScores().
-  }
   const isClear = event.newValue === null;
   const current = readScores();
   const isCurrentSave = Boolean(current?.generation) && savedGeneration(event.newValue) === current.generation;
@@ -1054,7 +1050,7 @@ addEventListener('storage', event => {
     if (!stored) return;
     const merges = scores.generation
       ? scores.generation === stored.generation
-      : scores.cleared && (stored.cleared || isCurrentSave);
+      : scores.cleared && isCurrentSave;
     takeScores(merges ? mergeScores(scores, stored) : stored);
   }
   renderScores(board.position);
