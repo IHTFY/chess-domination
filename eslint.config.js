@@ -31,6 +31,7 @@ export default defineConfig(
       },
     },
     rules: {
+      '@typescript-eslint/ban-ts-comment': ['error', { 'ts-expect-error': true }],
       '@typescript-eslint/switch-exhaustiveness-check': [
         'error',
         { allowDefaultCaseForExhaustiveSwitch: false, requireDefaultForNonUnion: true },
@@ -97,7 +98,10 @@ export default defineConfig(
       'tools/stamp-sw.js',
     ],
     rules: {
-      '@typescript-eslint/ban-ts-comment': ['error', { 'ts-nocheck': 'allow-with-description' }],
+      '@typescript-eslint/ban-ts-comment': [
+        'error',
+        { 'ts-expect-error': true, 'ts-nocheck': 'allow-with-description' },
+      ],
     },
   },
   {
