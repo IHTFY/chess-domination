@@ -1,4 +1,4 @@
-import { defaultScores, mergeScores, newGeneration, readBoolean, readMode, readScores, readStored, sameGeneration, withScoresLock, writeStored } from './storage.js';
+import { clearedScores, defaultScores, mergeScores, newGeneration, readBoolean, readMode, readScores, readStored, sameGeneration, savedGeneration, withScoresLock, writeStored } from './storage.js';
 import { full, countPieces, isEmpty } from './utils.js';
 import { solve } from './solver.js';
 import { findIssues } from './findIssues.js';
@@ -415,6 +415,8 @@ let gameMode = readMode();
 let scores = readScores() ?? structuredClone(defaultScores);
 // The stored scores a reset this tab could not write replaced. While storage still holds them, the reset stands.
 let resetBase = null;
+// True when this tab found storage empty by reading it, so the storage event for that clear may still be on its way.
+let clearNoticeDue = false;
 let sound = readBoolean('soundMode');
 setAdSound(sound);
 let hints = readBoolean('hilight');
@@ -580,6 +582,11 @@ function renderScores(pos) {
     ? '+ means extra pieces above the minimum.' : '− means missing pieces below the maximum.');
 }
 
+function takeScores(next) {
+  if (next.cleared && !scores.cleared) clearNoticeDue = true;
+  scores = next;
+}
+
 // Returns what other tabs saved, or null when there is nothing to take in: storage can't be read,
 // or it still holds the scores from before a reset this tab could not write.
 function readNewerScores() {
@@ -591,7 +598,7 @@ function readNewerScores() {
 
 function mergeStoredScores() {
   const stored = readNewerScores();
-  if (stored) scores = mergeScores(scores, stored);
+  if (stored) takeScores(mergeScores(scores, stored));
 }
 
 function saveScores(record) {
@@ -604,7 +611,7 @@ function saveScores(record) {
     // Take on a new generation id only once it is in storage, so another tab can't pick a different one meanwhile.
     const generation = scores.generation ?? newGeneration();
     if (writeStored('scores', JSON.stringify({ ...scores, generation }))) {
-      scores.generation = generation;
+      scores = { ...scores, generation };
       resetBase = null;
     }
     renderScores(board.position);
@@ -1006,8 +1013,12 @@ $('confirmReset').addEventListener('click', () => {
   withScoresLock(() => {
     const base = readScores() ?? resetBase ?? scores;
     const resets = Math.max(scores.resets, base.resets) + 1;
-    scores = { ...structuredClone(defaultScores), resets, generation: newGeneration() };
-    resetBase = writeStored('scores', JSON.stringify(scores)) ? null : base;
+    const next = { ...structuredClone(defaultScores), resets, generation: newGeneration() };
+    const written = writeStored('scores', JSON.stringify(next));
+    // With storage empty, as far as this tab knows, there are no stored scores to replace later, so a failed write
+    // leaves nothing pending.
+    resetBase = written || base.cleared ? null : base;
+    takeScores(!written && base.cleared ? clearedScores() : next);
     renderScores(board.position);
   });
   if (sound) {
@@ -1017,12 +1028,31 @@ $('confirmReset').addEventListener('click', () => {
   }
 });
 // Another tab saved, reset, or cleared the scores: show them here, so a stale copy doesn't bring old records back.
-// A save carrying this tab's own generation id is merged, keeping a best this tab could not write. Anything
-// else replaces the scores: without an id this tab can't tell a newer save from one made after a clear.
+// A best this tab could not write survives a save of its own generation and the first one saved after a clear it
+// knows of. Anything else replaces the scores: without an id this tab can't tell a newer save from one made after a clear.
 addEventListener('storage', event => {
   if (event.key !== 'scores' && event.key !== null) return;
-  const stored = readNewerScores();
-  if (stored) scores = scores.generation && scores.generation === stored.generation ? mergeScores(scores, stored) : stored;
+  const isClear = event.newValue === null;
+  const current = readScores();
+  const isCurrentSave = Boolean(current?.generation) && savedGeneration(event.newValue) === current.generation;
+  if (scores.cleared && clearNoticeDue && !isCurrentSave) {
+    // Events up to the notice of a clear this tab already found are older than the bests it earned since.
+    if (isClear) clearNoticeDue = false;
+    return;
+  }
+  if (isClear && (!current || current.cleared)) {
+    // While storage can't be read, it may still hold the scores from before a reset, so that reset stays pending.
+    if (current) resetBase = null;
+    scores = clearedScores();
+    clearNoticeDue = false;
+  } else {
+    const stored = readNewerScores();
+    if (!stored) return;
+    const merges = scores.generation
+      ? scores.generation === stored.generation
+      : scores.cleared && isCurrentSave;
+    takeScores(merges ? mergeScores(scores, stored) : stored);
+  }
   renderScores(board.position);
 });
 // A tab restored from the page cache missed any storage events while it was away.

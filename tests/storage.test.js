@@ -198,3 +198,31 @@ test('the cleared mark does not reach copies or saved text', () => {
   assert.equal(JSON.stringify({ ...cleared }).includes('cleared'), false);
   assert.equal(structuredClone(cleared).cleared, undefined);
 });
+
+test('a legacy save without a generation id gives way to cleared storage', () => {
+  const values = storage({ scores: JSON.stringify({ MAX: { Q: { pb: 3 } } }) });
+  const legacy = readScores();
+  assert.equal(legacy.generation, null);
+  assert.equal(Object.keys(legacy).includes('legacy'), false);
+  assert.equal(JSON.stringify({ ...legacy }).includes('legacy'), false);
+  delete values.scores;
+  const cleared = readScores();
+  assert.equal(sameGeneration(legacy, cleared), false);
+  const next = mergeScores(legacy, cleared);
+  assert.equal(next.MAX.Q.pb, 0);
+  assert.equal(next.cleared, true);
+});
+
+test('merging a cleared tab with the first persisted generation drops the cleared mark', () => {
+  storage();
+  const tab = readScores();
+  tab.MAX.B.pb = 1;
+  const first = structuredClone(defaultScores);
+  first.generation = 'fresh';
+  first.MAX.R.pb = 1;
+  const merged = mergeScores(tab, first);
+  assert.equal(merged.generation, 'fresh');
+  assert.equal(merged.MAX.B.pb, 1);
+  assert.equal(merged.MAX.R.pb, 1);
+  assert.equal(merged.cleared, undefined);
+});
