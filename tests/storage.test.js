@@ -1,7 +1,7 @@
 // @ts-nocheck -- existing strict-lint exception, tracked in #54
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { defaultScores, mergeScores, newGeneration, readScores, readMode, readBoolean, writeStored } from '../scripts/storage.js';
+import { defaultScores, mergeScores, newGeneration, readScores, sameGeneration, readMode, readBoolean, writeStored } from '../scripts/storage.js';
 
 const originalStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
 afterEach(() => {
@@ -163,4 +163,67 @@ test('the saved generation id survives a reload and bad ids read as none', () =>
   }
   assert.notEqual(newGeneration(), newGeneration());
   assert.match(newGeneration(), /^[0-9a-z]+$/);
+});
+
+test('cleared site data gives way to no tab that has an id, even one that never reset', () => {
+  const stale = structuredClone(defaultScores);
+  stale.generation = 'old';
+  stale.MAX.Q.pb = 7;
+  const values = storage({ scores: JSON.stringify(stale) });
+  delete values.scores;
+  const cleared = readScores();
+  assert.equal(sameGeneration(stale, cleared), false);
+  assert.deepEqual(mergeScores(stale, cleared), defaultScores);
+  assert.equal(mergeScores(stale, cleared).MAX.Q.pb, 0);
+  // A tab that has not saved yet has no id and keeps what it earned.
+  const unsaved = { ...structuredClone(defaultScores), generation: null };
+  unsaved.MAX.R.pb = 1;
+  assert.equal(mergeScores(unsaved, cleared).MAX.R.pb, 1);
+});
+
+test('saves from before generation ids still read as the same generation by reset count', () => {
+  const tab = structuredClone(defaultScores);
+  tab.generation = 'a';
+  storage({ scores: JSON.stringify({ MAX: { Q: { pb: 2 } } }) });
+  const legacy = readScores();
+  assert.equal(legacy.generation, null);
+  assert.equal(sameGeneration(tab, legacy), true);
+  assert.equal(mergeScores(tab, legacy).MAX.Q.pb, 2);
+});
+
+test('the cleared mark does not reach copies or saved text', () => {
+  storage();
+  const cleared = readScores();
+  assert.deepEqual(cleared, defaultScores);
+  assert.equal(Object.keys(cleared).includes('cleared'), false);
+  assert.equal(JSON.stringify({ ...cleared }).includes('cleared'), false);
+  assert.equal(structuredClone(cleared).cleared, undefined);
+});
+
+test('a legacy save without a generation id gives way to cleared storage', () => {
+  const values = storage({ scores: JSON.stringify({ MAX: { Q: { pb: 3 } } }) });
+  const legacy = readScores();
+  assert.equal(legacy.generation, null);
+  assert.equal(Object.keys(legacy).includes('legacy'), false);
+  assert.equal(JSON.stringify({ ...legacy }).includes('legacy'), false);
+  delete values.scores;
+  const cleared = readScores();
+  assert.equal(sameGeneration(legacy, cleared), false);
+  const next = mergeScores(legacy, cleared);
+  assert.equal(next.MAX.Q.pb, 0);
+  assert.equal(next.cleared, true);
+});
+
+test('merging a cleared tab with the first persisted generation drops the cleared mark', () => {
+  storage();
+  const tab = readScores();
+  tab.MAX.B.pb = 1;
+  const first = structuredClone(defaultScores);
+  first.generation = 'fresh';
+  first.MAX.R.pb = 1;
+  const merged = mergeScores(tab, first);
+  assert.equal(merged.generation, 'fresh');
+  assert.equal(merged.MAX.B.pb, 1);
+  assert.equal(merged.MAX.R.pb, 1);
+  assert.equal(merged.cleared, undefined);
 });

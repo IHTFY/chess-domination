@@ -1,5 +1,5 @@
 // @ts-nocheck -- existing strict-lint exception, tracked in #54
-import { defaultScores, mergeScores, newGeneration, readBoolean, readMode, readScores, sameGeneration, withScoresLock, writeStored } from './storage.js';
+import { clearedScores, defaultScores, mergeScores, newGeneration, readBoolean, readMode, readScores, readStored, sameGeneration, savedGeneration, withScoresLock, writeStored } from './storage.js';
 import { full, countPieces, isEmpty } from './utils.js';
 import { solve } from './solver.js';
 import { findIssues } from './findIssues.js';
@@ -77,11 +77,95 @@ function showAd(box, key) {
       // Off the page or hidden by the stylesheet, the box has no width. The loader itself checks
       // only that the box is on the page, so a box that stops showing is also swapped out (freshBox).
       if (!box.offsetWidth) return false;
+      // A blocker can answer with an empty script.
+      if (!window.ihtfyAds?.show) return false;
+      // First, since AdSense must load with what a full-screen ad needs.
+      prepareBreaks();
       window.ihtfyAds.show(box, key);
       return true;
     },
     () => false,
   );
+}
+
+// Full-screen ads between puzzles. The loader keeps them at least three minutes apart,
+// the first three minutes after this tab's first ad, and shows none to a buyer.
+let soundOn = true;
+let preparing = false;
+
+function prepareBreaks() {
+  preparing = true;
+  window.ihtfyAds?.prepareBreaks?.({ sound: soundOn });
+}
+
+/** Tells the ads whether the game's sound is on, so a muted game gets no loud ad. */
+function setAdSound(on) {
+  soundOn = on;
+  if (preparing) prepareBreaks();
+}
+
+/** Whether a full-screen ad may come before the next puzzle. */
+const breakDue = () => Boolean(window.ihtfyAds?.adBreak && window.ihtfyAds.breakReady?.());
+
+// An ad blocker can hide the ad once it has started, leaving the game in view and waiting.
+// A press of a game button this long after the start shows that.
+const AD_COVERS_MS = 2000;
+let onBreak = false;
+
+/**
+ * Whether `button` is on top at its center, so no ad covers it. A tap or mouse click lands on
+ * whatever is on top, so its target is; a key press (no `detail`) reaches the focused button
+ * even under an ad, so look.
+ */
+function onTop(button, event) {
+  if (event.detail > 0) return true;
+  const { left, top, width, height } = button.getBoundingClientRect();
+  return button.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+}
+
+/**
+ * Shows a full-screen ad, if one is ready, and then calls `go`; with none it calls it at once.
+ * `pause` runs as the ad starts and `resume` as it ends. If the player has left by then
+ * (`here` is false), the ad is refused, or `go` is skipped. Until the ad covers the game, the
+ * game takes no clicks. If it turns out not to cover it, the next press of a button the ad
+ * doesn't cover ends the wait and does its own work instead of `go`.
+ */
+function breakThen({ here, pause, resume, go }) {
+  if (onBreak) return;
+  if (!breakDue()) return go();
+  onBreak = true;
+  let over = false;
+  let started;
+  const end = (moveOn = true) => {
+    if (over) return;
+    over = true;
+    onBreak = false;
+    removeEventListener('click', onClick, { capture: true });
+    if (started !== undefined) resume();
+    if (moveOn && here()) go();
+  };
+  const onClick = event => {
+    const target = event.target;
+    if (!target?.closest?.('#app')) return;
+    // The player already left the results screen: let their current screen work at once.
+    if (!here()) return;
+    const button = target.closest('button');
+    if (started === undefined || performance.now() - started < AD_COVERS_MS || (button && !onTop(button, event))) {
+      event.stopPropagation();
+      event.preventDefault();
+    } else if (button) end(false);
+  };
+  addEventListener('click', onClick, { capture: true });
+  Promise.resolve(window.ihtfyAds.adBreak({
+    type: 'next',
+    name: 'play-again',
+    beforeAd() {
+      if (!here()) return false;
+      started = performance.now();
+      pause();
+    },
+    afterAd: () => end(),
+  })).then(() => end(), () => end());
 }
 
 // The screen that carries an ad on a phone.
@@ -181,11 +265,23 @@ function placeScreenAd(screen, later) {
 /**
  * Puts a new box on the screen named `name` (whose element is `screen`, already
  * showing, so the stylesheet has sized the box) and fills it for the game over
- * named `key`. Any other screen gets nothing, and so does a visitor who may have
- * bought ad-free, unless the loader finds the token isn't valid (setUpPlayAd).
+ * named `key`. Any other screen gets nothing, and so does a screen where a
+ * full-screen ad may follow (`breakNext`), or a visitor who may have bought
+ * ad-free unless the loader finds the token isn't valid (setUpPlayAd).
  */
-function showScreenAd(name, screen, key) {
+function showScreenAd(name, screen, key, { breakNext = false } = {}) {
   if (name !== AD_SCREEN) return;
+  if (breakNext) {
+    waitingScreen = null;
+    screenKey = null;
+    cancelScreenAsk();
+    const box = freshBox(screen.querySelector('.ad-box'));
+    box.removeAttribute('style');
+    delete box.dataset.adSize;
+    screen.classList.add('ad-left-out');
+    fitsWithRosette(screen);
+    return;
+  }
   if (document.documentElement.classList.contains('ad-free')) {
     waitingScreen = { screen, key };
     return;
@@ -303,6 +399,13 @@ function setUpPlayAd(rail) {
 }
 // ads:end
 
+// A full-screen ad adds #google_vignette to the address while it shows and steps Back off it as it
+// closes. A reload or a restored tab can bring that mark back with no ad up; drop it, or the next
+// ad's Back would leave this page.
+if (location.hash === '#google_vignette') {
+  history.replaceState(history.state, '', location.pathname + location.search);
+}
+
 setUpPlayAd(document.getElementById('playAd'));
 
 const $ = id => document.getElementById(id);
@@ -313,7 +416,10 @@ let gameMode = readMode();
 let scores = readScores() ?? structuredClone(defaultScores);
 // The stored scores a reset this tab could not write replaced. While storage still holds them, the reset stands.
 let resetBase = null;
+// True when this tab found storage empty by reading it, so the storage event for that clear may still be on its way.
+let clearNoticeDue = false;
 let sound = readBoolean('soundMode');
+setAdSound(sound);
 let hints = readBoolean('hilight');
 let latestPosition = {};
 let focusedSquare = 'a1';
@@ -361,9 +467,17 @@ const clicks = Array.from({ length: 7 }, (_, i) => new Audio(`sounds/click${i + 
 const beeps = new Audio('sounds/beeps.mp3');
 beeps.volume = 0.3;
 let soundIndex = 0;
+let adShowing = false;
+
+function silenceForAd(showing) {
+  adShowing = showing;
+  if (showing) {
+    for (const audio of [...clicks, beeps]) audio.pause();
+  }
+}
 
 function playSound(audio, onFailure = () => {}) {
-  if (!sound) return;
+  if (!sound || adShowing) return;
   audio.currentTime = 0;
   audio.play().catch(onFailure);
 }
@@ -391,18 +505,19 @@ boardStyle.textContent = `
   [part='spare-pieces'] > div:not([id]) { display: none; }
   [id^='spare-w'] {
     box-sizing: border-box; display: grid; place-items: center; min-width: 0; min-height: 0;
-    border: 1.5px solid #1a0a12; background: #fcf1e0; border-radius: 8px;
+    border: 1.5px solid var(--line); background: var(--panel); border-radius: 8px;
     padding: 6px; touch-action: none; cursor: grab;
   }
   [id^='spare-w'][aria-pressed='true'] {
-    background: repeating-linear-gradient(-45deg, #e0857c 0 2px, #fcf1e0 2px 4px);
-    box-shadow: inset 0 0 0 1px #1a0a12, 0 2px 0 #1a0a12;
+    background: var(--hatch);
+    box-shadow: inset 0 0 0 1px var(--line), 0 2px 0 var(--line);
   }
   [id^='spare-w'] [part~='piece'] { width: 100%; height: 100%; max-width: 32px; max-height: 32px; }
   [part~='piece'] img { -webkit-user-drag: none; }
   [data-square] { cursor: pointer; }
   [data-square]:has([piece]) { cursor: grab; }
-  [data-square]:focus-visible, [id^='spare-w']:focus-visible { outline: 3px solid #1a0a12; outline-offset: -3px; }
+  [data-square]:focus-visible { outline: 3px solid var(--ink); outline-offset: -3px; }
+  [id^='spare-w']:focus-visible { outline: 3px solid var(--line); outline-offset: -3px; }
 `;
 board.shadowRoot.append(boardStyle);
 
@@ -468,6 +583,11 @@ function renderScores(pos) {
     ? '+ means extra pieces above the minimum.' : '− means missing pieces below the maximum.');
 }
 
+function takeScores(next) {
+  if (next.cleared && !scores.cleared) clearNoticeDue = true;
+  scores = next;
+}
+
 // Returns what other tabs saved, or null when there is nothing to take in: storage can't be read,
 // or it still holds the scores from before a reset this tab could not write.
 function readNewerScores() {
@@ -479,7 +599,7 @@ function readNewerScores() {
 
 function mergeStoredScores() {
   const stored = readNewerScores();
-  if (stored) scores = mergeScores(scores, stored);
+  if (stored) takeScores(mergeScores(scores, stored));
 }
 
 function saveScores(record) {
@@ -492,7 +612,7 @@ function saveScores(record) {
     // Take on a new generation id only once it is in storage, so another tab can't pick a different one meanwhile.
     const generation = scores.generation ?? newGeneration();
     if (writeStored('scores', JSON.stringify({ ...scores, generation }))) {
-      scores.generation = generation;
+      scores = { ...scores, generation };
       resetBase = null;
     }
     renderScores(board.position);
@@ -580,27 +700,126 @@ function celebrate({ count, piece, mode, fen }) {
 
 const results = $('solvedPanel');
 let focusBeforeResults = null;
+let resultsKey = null;
+let breakNext = false;
+
+// Dismissing Results reveals the board, piece tray, and Clear right under the button.
+// Hold pointer taps on the play layout briefly so the second tap of a double-tap
+// cannot change the piece, place a piece, or clear a solved board.
+const RESULTS_TAP_GUARD_MS = 400;
+let resultsGuard = null;
+
+function clearResultsTapGuard() {
+  if (!resultsGuard) return;
+  clearTimeout(resultsGuard.timer);
+  resultsGuard.controller.abort();
+  resultsGuard = null;
+}
+
+function startResultsTapGuard() {
+  clearResultsTapGuard();
+  const controller = new AbortController();
+  const { signal } = controller;
+  const guard = {
+    controller,
+    until: performance.now() + RESULTS_TAP_GUARD_MS,
+    swallowedPointerId: null,
+    timer: 0,
+  };
+  const armCleanup = ms => {
+    clearTimeout(guard.timer);
+    guard.timer = setTimeout(clearResultsTapGuard, Math.max(0, ms));
+  };
+  armCleanup(RESULTS_TAP_GUARD_MS);
+  resultsGuard = guard;
+
+  const onLayout = event => event.target instanceof Element && Boolean(event.target.closest('.layout'));
+  const swallow = event => {
+    if (event.cancelable) event.preventDefault();
+    event.stopImmediatePropagation();
+  };
+
+  addEventListener('pointerdown', event => {
+    if (performance.now() < guard.until) {
+      if (!onLayout(event)) return;
+      swallow(event);
+      if (event.isPrimary && event.button === 0) {
+        guard.swallowedPointerId = event.pointerId;
+        // Keep eating the matching click even if the press lifts just after the window.
+        armCleanup(guard.until - performance.now() + 1000);
+      }
+      return;
+    }
+    clearResultsTapGuard();
+  }, { capture: true, signal });
+
+  addEventListener('mousedown', event => {
+    if (performance.now() < guard.until && onLayout(event)) swallow(event);
+  }, { capture: true, signal });
+
+  addEventListener('touchstart', event => {
+    if (performance.now() < guard.until && onLayout(event)) swallow(event);
+  }, { capture: true, passive: false, signal });
+
+  addEventListener('pointerup', event => {
+    if (guard.swallowedPointerId !== event.pointerId) return;
+    armCleanup(Math.max(300, guard.until - performance.now()));
+  }, { capture: true, signal });
+
+  addEventListener('pointercancel', event => {
+    if (guard.swallowedPointerId !== event.pointerId) return;
+    guard.swallowedPointerId = null;
+    const remaining = guard.until - performance.now();
+    if (remaining <= 0) clearResultsTapGuard();
+    else armCleanup(remaining);
+  }, { capture: true, signal });
+
+  addEventListener('click', event => {
+    // Keyboard (Enter/Space) and assistive clicks carry detail 0 and pass straight through.
+    if (!event.detail) return;
+    const active = performance.now() < guard.until;
+    const fromSwallowed = guard.swallowedPointerId !== null
+      && (event.pointerId === undefined || event.pointerId === guard.swallowedPointerId);
+    if (!active && !fromSwallowed) return;
+    if (!onLayout(event)) return;
+    swallow(event);
+    if (fromSwallowed) {
+      guard.swallowedPointerId = null;
+      if (active) armCleanup(guard.until - performance.now());
+      else clearResultsTapGuard();
+    }
+  }, { capture: true, signal });
+}
 
 // The results replace the board and its controls, so the ad has no pop-up or backdrop around it
 // and nothing to cover it. The header buttons, the update toast and the ad beside the board are
 // out of sight meanwhile.
 function openResults(key) {
+  clearResultsTapGuard();
   focusBeforeResults = board.shadowRoot?.activeElement ?? document.activeElement;
+  resultsKey = key;
   document.querySelector('.layout').hidden = true;
   results.hidden = false;
   $('app').classList.add('on-results');
   fitPlayAd();
-  showScreenAd(AD_SCREEN, results, key);
+  // Decide once per results visit whether a full-screen ad may follow Play again:
+  // when one is due, this screen leaves out its own ad; when it shows one, no break follows.
+  breakNext = !document.documentElement.classList.contains('ad-free') && breakDue();
+  showScreenAd(AD_SCREEN, results, key, { breakNext });
   $('playAgainBtn').focus();
 }
 
-function closeResults() {
+function closeResults({ guard = false } = {}) {
   if (results.hidden) return;
+  resultsKey = null;
+  breakNext = false;
   clearScreenAd(results);
   results.hidden = true;
   document.querySelector('.layout').hidden = false;
   $('app').classList.remove('on-results');
   fitPlayAd(true);
+  if (guard) startResultsTapGuard();
+  else clearResultsTapGuard();
   focusBeforeResults?.focus();
 }
 
@@ -708,9 +927,29 @@ $('exampleBtn').addEventListener('click', () => {
 });
 const clearBoard = () => { cancelDrag(); board.clear(false); newPlayAd(); };
 $('clearBtn').addEventListener('click', clearBoard);
-$('playAgainBtn').addEventListener('click', () => { closeResults(); clearBoard(); });
-$('backBtn').addEventListener('click', closeResults);
-addEventListener('keydown', event => { if (event.key === 'Escape') closeResults(); });
+$('playAgainBtn').addEventListener('click', event => {
+  const fromPointer = event.detail > 0;
+  let adStarted = false;
+  const go = () => {
+    closeResults({ guard: fromPointer && !adStarted });
+    clearBoard();
+  };
+  if (!breakNext) return go();
+  const key = resultsKey;
+  breakThen({
+    here: () => !results.hidden && resultsKey === key,
+    pause: () => {
+      adStarted = true;
+      silenceForAd(true);
+      // So no key press reaches the button under the ad.
+      document.activeElement?.blur();
+    },
+    resume: () => silenceForAd(false),
+    go,
+  });
+});
+$('backBtn').addEventListener('click', event => closeResults({ guard: event.detail > 0 }));
+addEventListener('keydown', event => { if (event.key === 'Escape' && !adShowing) closeResults(); });
 for (const [id, mode] of [['dominationBtn', 'MIN'], ['nonAttackingBtn', 'MAX']]) {
   $(id).addEventListener('click', () => {
     if (gameMode === mode) return;
@@ -729,12 +968,30 @@ $('highlightSwitch').addEventListener('click', () => {
 function syncSound() {
   $('soundSwitch').setAttribute('aria-pressed', String(sound));
   $('soundSwitch').title = sound ? 'Sound on' : 'Sound off';
+  setAdSound(sound);
 }
 $('soundSwitch').addEventListener('click', () => {
   sound = !sound;
   writeStored('soundMode', JSON.stringify(sound));
   syncSound();
   if (sound) playSound(clicks[soundIndex++ % clicks.length]);
+});
+function syncTheme() {
+  const light = document.documentElement.dataset.theme === 'light';
+  $('themeSwitch').setAttribute('aria-label', light ? 'Use dark theme' : 'Use light theme');
+  $('themeSwitch').title = light ? 'Dark theme' : 'Light theme';
+}
+$('themeSwitch').addEventListener('click', () => {
+  const theme = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
+  writeStored('theme', theme);
+  window.setTheme(theme);
+  syncTheme();
+});
+// Another tab switched the theme, or cleared the site data.
+addEventListener('storage', event => {
+  if (event.key !== 'theme' && event.key !== null) return;
+  window.setTheme(readStored('theme'));
+  syncTheme();
 });
 $('statsBtn').addEventListener('click', () => {
   cancelDrag(); renderScores(board.position); $('statsPanel').showModal(); $('statsBtn').setAttribute('aria-expanded', 'true');
@@ -757,8 +1014,12 @@ $('confirmReset').addEventListener('click', () => {
   withScoresLock(() => {
     const base = readScores() ?? resetBase ?? scores;
     const resets = Math.max(scores.resets, base.resets) + 1;
-    scores = { ...structuredClone(defaultScores), resets, generation: newGeneration() };
-    resetBase = writeStored('scores', JSON.stringify(scores)) ? null : base;
+    const next = { ...structuredClone(defaultScores), resets, generation: newGeneration() };
+    const written = writeStored('scores', JSON.stringify(next));
+    // With storage empty, as far as this tab knows, there are no stored scores to replace later, so a failed write
+    // leaves nothing pending.
+    resetBase = written || base.cleared ? null : base;
+    takeScores(!written && base.cleared ? clearedScores() : next);
     renderScores(board.position);
   });
   if (sound) {
@@ -768,12 +1029,31 @@ $('confirmReset').addEventListener('click', () => {
   }
 });
 // Another tab saved, reset, or cleared the scores: show them here, so a stale copy doesn't bring old records back.
-// A save carrying this tab's own generation id is merged, keeping a best this tab could not write. Anything
-// else replaces the scores: without an id this tab can't tell a newer save from one made after a clear.
+// A best this tab could not write survives a save of its own generation and the first one saved after a clear it
+// knows of. Anything else replaces the scores: without an id this tab can't tell a newer save from one made after a clear.
 addEventListener('storage', event => {
   if (event.key !== 'scores' && event.key !== null) return;
-  const stored = readNewerScores();
-  if (stored) scores = scores.generation && scores.generation === stored.generation ? mergeScores(scores, stored) : stored;
+  const isClear = event.newValue === null;
+  const current = readScores();
+  const isCurrentSave = Boolean(current?.generation) && savedGeneration(event.newValue) === current.generation;
+  if (scores.cleared && clearNoticeDue && !isCurrentSave) {
+    // Events up to the notice of a clear this tab already found are older than the bests it earned since.
+    if (isClear) clearNoticeDue = false;
+    return;
+  }
+  if (isClear && (!current || current.cleared)) {
+    // While storage can't be read, it may still hold the scores from before a reset, so that reset stays pending.
+    if (current) resetBase = null;
+    scores = clearedScores();
+    clearNoticeDue = false;
+  } else {
+    const stored = readNewerScores();
+    if (!stored) return;
+    const merges = scores.generation
+      ? scores.generation === stored.generation
+      : scores.cleared && isCurrentSave;
+    takeScores(merges ? mergeScores(scores, stored) : stored);
+  }
   renderScores(board.position);
 });
 // A tab restored from the page cache missed any storage events while it was away.
@@ -781,6 +1061,9 @@ addEventListener('pageshow', event => {
   if (!event.persisted) return;
   mergeStoredScores();
   renderScores(board.position);
+  // With storage blocked, this tab keeps the theme it has.
+  try { window.setTheme(localStorage.getItem('theme')); } catch { return; }
+  syncTheme();
 });
 for (const [id, occupied] of [['coverage-demo', [[1, 2]]], ['safe-demo', [[0, 3], [2, 0]]]]) {
   for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) {
@@ -798,7 +1081,7 @@ const svgNS = 'http://www.w3.org/2000/svg';
 const rays = document.createElementNS(svgNS, 'svg');
 rays.setAttribute('viewBox', '0 0 4 4');
 rays.classList.add('attack-rays');
-rays.innerHTML = '<defs>' + ['blue', 'red'].map(color => `<marker id="ray-${color}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="4" markerHeight="4" orient="auto-start-reverse"><path d="M0 0 10 5 0 10Z" fill="${color === 'blue' ? '#1a0a12' : '#ca616b'}"/></marker>`).join('') + '</defs>';
+rays.innerHTML = '<defs>' + ['blue', 'red'].map(color => `<marker id="ray-${color}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="4" markerHeight="4" orient="auto-start-reverse"><path d="M0 0 10 5 0 10Z" style="fill:${color === 'blue' ? 'var(--ink)' : 'var(--coral)'}"/></marker>`).join('') + '</defs>';
 for (const [index, [x, y]] of [[0, 3], [2, 0]].entries()) {
   const color = index === 0 ? 'blue' : 'red';
   safeDemo.children[y * 4 + x].classList.add(`queen-${color}`);
@@ -808,7 +1091,7 @@ for (const [index, [x, y]] of [[0, 3], [2, 0]].entries()) {
       dy > 0 ? (3.88 - cy) / dy : dy < 0 ? (.12 - cy) / dy : Infinity);
     if (distance < .6) continue;
     const line = document.createElementNS(svgNS, 'line');
-    for (const [name, value] of Object.entries({ x1: cx + dx * .35, y1: cy + dy * .35, x2: cx + dx * distance, y2: cy + dy * distance, stroke: color === 'blue' ? '#1a0a12' : '#ca616b', 'marker-end': `url(#ray-${color})` })) line.setAttribute(name, value);
+    for (const [name, value] of Object.entries({ x1: cx + dx * .35, y1: cy + dy * .35, x2: cx + dx * distance, y2: cy + dy * distance, style: `stroke:${color === 'blue' ? 'var(--ink)' : 'var(--coral)'}`, 'marker-end': `url(#ray-${color})` })) line.setAttribute(name, value);
     rays.append(line);
   }
 }
@@ -816,5 +1099,6 @@ safeDemo.append(rays);
 $('adBox').dataset.adSlot = AD_SLOT;
 loadForBuyer();
 syncSound();
+syncTheme();
 updateStats(board.position);
 decorateBoard();

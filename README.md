@@ -72,6 +72,7 @@ app's registration scope; activation deletes only older caches with that prefix.
 generic `static-cache-v1` cache is deliberately left alone because its name does not
 establish ownership on a shared origin.
 
+The game opens in the dark theme. The header button switches between dark and light.
 Settings and personal bests stay in local storage under the existing keys. Invalid
 or missing values recover to defaults while valid records survive. If storage is
 blocked or full, the game remains playable, but changes cannot persist across reloads.
