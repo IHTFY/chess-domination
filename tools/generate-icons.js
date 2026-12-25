@@ -1,3 +1,4 @@
+// @ts-nocheck -- existing strict-lint exception, tracked in #54
 import { readFile, writeFile } from 'node:fs/promises';
 import { chromium } from '@playwright/test';
 

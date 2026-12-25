@@ -1,0 +1,17 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema-jsonc.json",
+  // Browser modules loaded by index.html and the service worker registered by scripts/pwa.js.
+  "entry": [
+    "scripts/main.js",
+    "scripts/pwa.js",
+    "service-worker.js"
+  ],
+  // Vendored third-party bundle verified against node_modules by tools/check-vendor.js.
+  "ignore": [
+    "scripts/chessboard-element.bundled.js"
+  ],
+  // Browser tests dynamically import modules from the static server root (/scripts/*).
+  "paths": {
+    "/scripts/*": ["./scripts/*"]
+  }
+}

@@ -24,8 +24,8 @@ pnpm check
 ```
 
 On Linux CI, install browser OS dependencies with `npx playwright install --with-deps chromium`.
-The check runs ESLint, verifies the vendored dependencies, tests storage recovery,
-and runs Chromium regression tests. Browser coverage includes 6,000 seeded solver
+The check runs ESLint, looks for unused code, type-checks the JavaScript, verifies the
+vendored dependencies, tests storage recovery, and runs Chromium regression tests. Browser coverage includes 6,000 seeded solver
 positions across all pieces and modes, validator edge cases, controls and score
 persistence, blocked audio/storage, offline reload with the HTTP cache disabled, and
 no-scroll, no-overlap layouts across phone, tablet and desktop viewports.

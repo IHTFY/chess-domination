@@ -1,3 +1,4 @@
+// @ts-nocheck -- existing strict-lint exception, tracked in #54
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
