@@ -2,6 +2,8 @@ export {};
 
 declare global {
   interface Window {
+    // Set by the inline theme script in index.html, before any other script runs.
+    setTheme: (theme: string | null) => void;
     // Set by the inline launch script in index.html.
     launchSkipped?: boolean;
     launchExit?: (play: (overlay: HTMLElement) => Animation[], aim?: () => void) => void;
