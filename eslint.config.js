@@ -17,6 +17,8 @@ export default defineConfig(
   ...tseslint.configs.strictTypeChecked,
   sonarjsConfigs.recommended,
   {
+    // No comment in a file can turn a rule off; every exception is listed below.
+    linterOptions: { noInlineConfig: true },
     languageOptions: {
       globals: {
         ...globals.browser,

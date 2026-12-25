@@ -9,7 +9,7 @@
   "scripts": {
     "start": "python3 -m http.server 8000 --bind 127.0.0.1",
     "lint": "eslint . && knip",
-    "typecheck": "tsc -p tsconfig.check.json --noEmit",
+    "typecheck": "tsc",
     "test": "node --test tests/storage.test.js tests/ads.test.js tests/pawn-domination.test.js && playwright test",
     "check": "pnpm lint && pnpm typecheck && pnpm check:vendor && pnpm check:sw && pnpm test",
     "check:vendor": "node tools/check-vendor.js",

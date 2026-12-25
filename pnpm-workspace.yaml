@@ -1,5 +1,7 @@
 minimumReleaseAgeExclude:
   - globals@17.13.0
+# Development tools only. Older versions have published advisories; drop each pin
+# once the tools that need the package ask for a fixed version themselves.
 overrides:
   cross-spawn: 7.1.2
   minimatch: 11.0.10

@@ -1,4 +1,4 @@
-import type { ChessBoardElement } from 'chessboard-element';
+export {};
 
 declare global {
   interface Window {
@@ -9,10 +9,16 @@ declare global {
     ihtfyAds?: {
       show(box: HTMLElement, key: string): void;
       adFree(): Promise<boolean>;
+      // Full-screen ads. A copy of the loader cached from before them lacks these three.
+      prepareBreaks?(options?: { sound?: boolean }): void;
+      breakReady?(): boolean;
+      adBreak?(options: {
+        type: 'next' | 'start' | 'pause' | 'browse';
+        name?: string;
+        // Returning false refuses the ad.
+        beforeAd?: () => boolean | undefined;
+        afterAd?: () => void;
+      }): Promise<boolean>;
     };
-  }
-
-  interface HTMLElementTagNameMap {
-    'chess-board': ChessBoardElement;
   }
 }
