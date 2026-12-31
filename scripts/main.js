@@ -1,5 +1,6 @@
 // @ts-nocheck -- existing strict-lint exception, tracked in #54
 import { clearedScores, defaultScores, mergeScores, newGeneration, readBoolean, readMode, readScores, readStored, sameGeneration, savedGeneration, withScoresLock, writeStored } from './storage.js';
+import { share, shareText } from './share.js';
 import { full, countPieces, isEmpty } from './utils.js';
 import { solve } from './solver.js';
 import { findIssues } from './findIssues.js';
@@ -948,6 +949,21 @@ $('playAgainBtn').addEventListener('click', event => {
     go,
   });
 });
+
+const SHARE_LABEL_MS = 2000;
+let shareLabelTimer = 0;
+async function shareResult() {
+  const outcome = await share(shareText(scores, gameMode, names[selected]));
+  if (outcome !== 'copied' && outcome !== 'failed') return;
+  $('shareBtn').textContent = outcome === 'copied' ? 'Copied' : 'Failed';
+  $('shareStatus').textContent = outcome === 'copied' ? 'Copied' : "Couldn't copy";
+  clearTimeout(shareLabelTimer);
+  shareLabelTimer = setTimeout(() => {
+    $('shareBtn').textContent = 'Share';
+    $('shareStatus').textContent = '';
+  }, SHARE_LABEL_MS);
+}
+$('shareBtn').addEventListener('click', () => void shareResult());
 $('backBtn').addEventListener('click', event => closeResults({ guard: event.detail > 0 }));
 addEventListener('keydown', event => { if (event.key === 'Escape' && !adShowing) closeResults(); });
 for (const [id, mode] of [['dominationBtn', 'MIN'], ['nonAttackingBtn', 'MAX']]) {

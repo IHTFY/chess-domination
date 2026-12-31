@@ -1387,9 +1387,25 @@ header,.brand,.header-actions {
 
 .results-actions {
   display:grid;
-  grid-template-columns:repeat(2,minmax(0,1fr));
+  grid-template-columns:1fr 1.25fr .8fr;
   gap:9px;
   width:min(100%,360px);
+}
+
+.results-actions .action {
+  padding-inline:0;
+  white-space:nowrap;
+}
+
+/* For screen readers; the button shows sighted players the same words. */
+.share-status {
+  position:absolute;
+  top:0;
+  left:0;
+  width:1px;
+  height:1px;
+  overflow:hidden;
+  clip-path:inset(50%);
 }
 
 .app.on-results .header-actions {
