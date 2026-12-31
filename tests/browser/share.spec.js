@@ -119,3 +119,32 @@ test('two solutions of one puzzle send the same text', async ({ page }) => {
   await expect(page.locator('html')).toHaveAttribute('data-copied');
   expect(await logged(page, 'copied')).toMatch(RESULT);
 });
+
+test('with large text the three buttons wrap and stay inside the window', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await shareAResult(page, { touch: false, sheet: 'opens' });
+  await page.addStyleTag({ content: '.results-actions .action { font-size: 24px !important; }' });
+  const buttons = await page.locator('.results-actions button').evaluateAll((all) =>
+    all.map((button) => {
+      const { left, right } = button.getBoundingClientRect();
+      return left >= 0 && right <= innerWidth && button.scrollWidth <= button.clientWidth;
+    }),
+  );
+  expect(buttons).toEqual([true, true, true]);
+});
+
+test('a page from before the Share button still starts', async ({ page }) => {
+  /** @type {string[]} */
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.route(/^https?:\/\/(?!127\.0\.0\.1:8765(?:\/|$))/, (route) => route.abort());
+  await page.route('/', async (route) => {
+    const response = await route.fetch();
+    const html = await response.text();
+    await route.fulfill({ response, body: html.replace(/<button[^>]*id="shareBtn"[\s\S]*?<\/button>/, '') });
+  });
+  await page.goto('/');
+  await expect(page.getByRole('button', { name: 'a 1, empty', exact: true })).toBeVisible();
+  await expect(page.locator('#shareBtn')).toHaveCount(0);
+  expect(errors).toEqual([]);
+});

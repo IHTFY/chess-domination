@@ -1386,14 +1386,15 @@ header,.brand,.header-actions {
 }
 
 .results-actions {
-  display:grid;
-  grid-template-columns:1fr 1.25fr .8fr;
+  display:flex;
+  flex-wrap:wrap;
   gap:9px;
   width:min(100%,360px);
 }
 
 .results-actions .action {
-  padding-inline:0;
+  flex:1 1 auto;
+  padding-inline:10px;
   white-space:nowrap;
 }
 

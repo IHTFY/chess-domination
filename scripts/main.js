@@ -963,7 +963,8 @@ async function shareResult() {
     $('shareStatus').textContent = '';
   }, SHARE_LABEL_MS);
 }
-$('shareBtn').addEventListener('click', () => void shareResult());
+// A page cached from before this button existed doesn't have it.
+$('shareBtn')?.addEventListener('click', () => void shareResult());
 $('backBtn').addEventListener('click', event => closeResults({ guard: event.detail > 0 }));
 addEventListener('keydown', event => { if (event.key === 'Escape' && !adShowing) closeResults(); });
 for (const [id, mode] of [['dominationBtn', 'MIN'], ['nonAttackingBtn', 'MAX']]) {
