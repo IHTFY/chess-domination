@@ -1,7 +1,7 @@
 // @ts-nocheck -- existing strict-lint exception, tracked in #54
 // Stamped by `pnpm sw:stamp` from the contents of every precached file, so any
 // change to the app changes this file byte-for-byte and browsers install an update.
-const VERSION = '11ea52dca8c6';
+const VERSION = '6cf89e5ac67b';
 const CACHE_PREFIX = `chess-domination-${self.registration.scope}-`;
 const CACHE_NAME = `${CACHE_PREFIX}${VERSION}`;
 
@@ -11,6 +11,7 @@ const FILES_TO_CACHE = [
   './scripts/highlighter.js',
   './scripts/main.js',
   './scripts/pwa.js',
+  './scripts/share.js',
   './scripts/solver.js',
   './scripts/utils.js',
   './scripts/storage.js',

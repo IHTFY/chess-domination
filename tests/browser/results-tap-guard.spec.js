@@ -32,7 +32,8 @@ for (const [width, height] of [[390, 844], [360, 640], [667, 375]]) {
     await setup(page, { viewport: { width, height } });
     await solveQueens(page);
 
-    const { x, y } = await pointIn(page, '#backBtn');
+    // On landscape 667x375 only the right side of Back to board sits over Clear.
+    const { x, y } = await pointIn(page, '#backBtn', width < height ? 0.5 : 0.75);
     await page.mouse.click(x, y);
     await expect(page.locator('#solvedPanel')).toBeHidden();
 
@@ -52,9 +53,9 @@ for (const [width, height] of [[390, 844], [360, 640], [667, 375]]) {
     await setup(page, { viewport: { width, height } });
     await solveQueens(page);
 
-    // On portrait viewports the right side of Play again sits over spare-wR (not Queen);
+    // On portrait viewports the left side of Play again sits over spare-wK (not Queen);
     // on landscape 667x375 the center sits directly over a board square.
-    const fx = width < height ? 0.8 : 0.5;
+    const fx = width < height ? 0.2 : 0.5;
     const { x, y } = await pointIn(page, '#playAgainBtn', fx, 0.5);
     await page.mouse.click(x, y);
     await expect(page.locator('#solvedPanel')).toBeHidden();
@@ -99,7 +100,7 @@ test.describe('touch double-tap', () => {
     // Now test Play again on touch over a non-Queen spare piece.
     await page.getByRole('button', { name: 'Place queen', exact: true }).tap();
     await solveQueens(page);
-    const again = await pointIn(page, '#playAgainBtn', 0.8, 0.5);
+    const again = await pointIn(page, '#playAgainBtn', 0.2, 0.5);
     await page.touchscreen.tap(again.x, again.y);
     await expect(page.locator('#solvedPanel')).toBeHidden();
 
@@ -153,7 +154,7 @@ test('a tap started during the guard and released just after it still does not a
   await setup(page, { viewport: { width: 667, height: 375 } });
   await solveQueens(page);
 
-  const { x, y } = await pointIn(page, '#backBtn');
+  const { x, y } = await pointIn(page, '#backBtn', 0.75);
   await page.mouse.click(x, y);
   await expect(page.locator('#solvedPanel')).toBeHidden();
 
