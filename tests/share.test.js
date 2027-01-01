@@ -19,38 +19,54 @@ function solved(min, max) {
   return scores;
 }
 
-void test('every puzzle, some, and the first one solved read as expected', () => {
-  assert.equal(shareText(solved('KQRBNP', 'KQRBNP'), 'MAX', 'Pawn'), `Chess Domination · Most pawns
-🟩🟩🟩🟩🟩🟩
-🟩🟩🟩🟩🟩🟩
-12 of 12 solved
+void test('the most, the fewest, and the first board solved read as expected', () => {
+  assert.equal(shareText(solved('KQRBNP', 'KQRBNP'), 'MAX', 'P'), `Chess Domination
+32 pawns, none attacking
+💂💂💂💂💂💂💂💂
+💂💂💂💂💂💂💂💂
+💂💂💂💂💂💂💂💂
+💂💂💂💂💂💂💂💂
+12 of 12 boards solved
 https://domination.ihtfy.com`);
-  assert.equal(shareText(solved('KQR', 'QRBN'), 'MIN', 'Rook'), `Chess Domination · Fewest rooks
-🟩🟩🟩⬛⬛⬛
-⬛🟩🟩🟩🟩⬛
-7 of 12 solved
+  assert.equal(shareText(solved('KQR', 'QRBN'), 'MIN', 'K'), `Chess Domination
+9 kings, every square covered
+🤴🤴🤴🤴🤴🤴🤴🤴
+🤴
+7 of 12 boards solved
 https://domination.ihtfy.com`);
-  assert.equal(shareText(solved('Q', ''), 'MIN', 'Queen'), `Chess Domination · Fewest queens
-⬛🟩⬛⬛⬛⬛
-⬛⬛⬛⬛⬛⬛
-1 of 12 solved
+  assert.equal(shareText(solved('', 'Q'), 'MAX', 'Q'), `Chess Domination
+8 queens, none attacking
+👑👑👑👑👑👑👑👑
+1 of 12 boards solved
 https://domination.ihtfy.com`);
+});
+
+void test('each piece has its own emoji and name', () => {
+  const lines = pieces.map(piece => shareText(solved('', ''), 'MIN', piece).split('\n').slice(1, 3));
+  assert.deepEqual(lines, [
+    ['9 kings, every square covered', '🤴🤴🤴🤴🤴🤴🤴🤴'],
+    ['5 queens, every square covered', '👑👑👑👑👑'],
+    ['8 rooks, every square covered', '🏰🏰🏰🏰🏰🏰🏰🏰'],
+    ['8 bishops, every square covered', '⛪⛪⛪⛪⛪⛪⛪⛪'],
+    ['12 knights, every square covered', '🐴🐴🐴🐴🐴🐴🐴🐴'],
+    ['28 pawns, every square covered', '💂💂💂💂💂💂💂💂'],
+  ]);
 });
 
 void test('a best that is close to perfect is not solved yet', () => {
   const scores = solved('Q', '');
   scores.MIN.K.pb = scores.MIN.K.wr + 1;
   scores.MAX.Q.pb = scores.MAX.Q.wr - 1;
-  assert.equal(shareText(scores, 'MIN', 'Queen'), shareText(solved('Q', ''), 'MIN', 'Queen'));
+  assert.equal(shareText(scores, 'MIN', 'Q'), shareText(solved('Q', ''), 'MIN', 'Q'));
 });
 
 void test('every result uses only emoji any phone draws in color, and fits one post', () => {
-  for (let code = 0; code < 4 ** 6; code++) {
-    const min = pieces.filter((_, i) => code >> i & 1).join('');
-    const max = pieces.filter((_, i) => code >> i + 6 & 1).join('');
-    const text = shareText(solved(min, max), 'MIN', 'Knight');
-    const symbols = text.match(/[^\x20-\x7e\n·]/gu) ?? [];
-    assert.equal(symbols.length, 12);
+  const scores = solved('KQRBNP', 'KQRBNP');
+  const modes = /** @type {const} */ (['MIN', 'MAX']);
+  for (const { mode, piece } of modes.flatMap(mode => pieces.map(piece => ({ mode, piece })))) {
+    const text = shareText(scores, mode, piece);
+    const symbols = text.match(/[^\x20-\x7e\n]/gu) ?? [];
+    assert.equal(symbols.length, scores[mode][piece].wr);
     for (const symbol of symbols) assert.match(symbol, /^\p{Emoji_Presentation}$/u);
     // A post counts an emoji as 2 characters and a link as 23. `length` counts 1 or 2 per emoji.
     assert.ok(text.replace(/https:\S+/, '').length + symbols.length + 23 < 280);
