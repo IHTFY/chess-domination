@@ -852,23 +852,35 @@ board.shadowRoot.addEventListener('pointerdown', event => {
   if (!event.isPrimary || event.button !== 0) return;
   const cell = event.target.closest('[data-square], [id^="spare-w"]');
   if (!cell) return;
-  gesture = { element: cell, x: event.clientX, y: event.clientY, square: cell.dataset.square, occupied: Boolean(board.position[cell.dataset.square]), moved: false };
+  gesture = {
+    pointerId: event.pointerId,
+    element: cell,
+    x: event.clientX,
+    y: event.clientY,
+    square: cell.dataset.square,
+    occupied: Boolean(board.position[cell.dataset.square]),
+    moved: false,
+  };
 });
 window.addEventListener('pointermove', event => {
-  if (!gesture || Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y) < 6) return;
+  if (!gesture || event.pointerId !== gesture.pointerId) return;
+  if (Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y) < 6) return;
   gesture.moved = true;
   if (!dragging && (gesture.occupied || gesture.element.id.startsWith('spare-w'))) {
     gesture.element.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: gesture.x, clientY: gesture.y }));
   }
 }, { passive: true });
 window.addEventListener('pointerup', event => {
-  if (!gesture || dragging) return;
+  if (!gesture || dragging || event.pointerId !== gesture.pointerId) return;
   const el = board.shadowRoot.elementFromPoint(event.clientX, event.clientY)?.closest('[data-square]');
   if (!gesture.moved) {
     if (gesture.element.id.startsWith('spare-w')) selectPiece(gesture.element.id.slice(-1));
     else if (el?.dataset.square === gesture.square) tapSquare(gesture.square);
   }
   gesture = null;
+});
+window.addEventListener('pointercancel', event => {
+  if (gesture ? event.pointerId === gesture.pointerId : dragging) cancelDrag();
 });
 board.addEventListener('drag-start', event => {
   if (gesture && !gesture.moved) event.preventDefault();
@@ -889,7 +901,6 @@ function cancelDrag() {
   // End the gesture through the component's existing drop/snapback path.
   window.dispatchEvent(new MouseEvent('mouseup', { clientX: gesture?.x ?? 0, clientY: gesture?.y ?? 0 }));
 }
-window.addEventListener('touchcancel', cancelDrag);
 window.addEventListener('blur', cancelDrag);
 window.addEventListener('keydown', event => { if (event.key === 'Escape') cancelDrag(); });
 
