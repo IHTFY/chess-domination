@@ -901,7 +901,6 @@ function cancelDrag() {
   // End the gesture through the component's existing drop/snapback path.
   window.dispatchEvent(new MouseEvent('mouseup', { clientX: gesture?.x ?? 0, clientY: gesture?.y ?? 0 }));
 }
-window.addEventListener('touchcancel', cancelDrag);
 window.addEventListener('blur', cancelDrag);
 window.addEventListener('keydown', event => { if (event.key === 'Escape') cancelDrag(); });
 
