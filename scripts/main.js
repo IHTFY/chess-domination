@@ -953,7 +953,7 @@ $('playAgainBtn').addEventListener('click', event => {
 const SHARE_LABEL_MS = 2000;
 let shareLabelTimer = 0;
 async function shareResult() {
-  const outcome = await share(shareText(scores, gameMode, names[selected]));
+  const outcome = await share(shareText(scores, gameMode, selected));
   if (outcome !== 'copied' && outcome !== 'failed') return;
   $('shareBtn').textContent = outcome === 'copied' ? 'Copied' : 'Failed';
   $('shareStatus').textContent = outcome === 'copied' ? 'Copied' : "Couldn't copy";

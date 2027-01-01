@@ -58,7 +58,7 @@ async function shareAResult(page, options, solution = eightQueens) {
   await page.locator('#shareBtn').click();
 }
 
-const RESULT = /^Chess Domination · Most queens\n⬛{6}\n⬛🟩⬛{4}\n1 of 12 solved\nhttps:\/\/domination\.ihtfy\.com$/u;
+const RESULT = /^Chess Domination\n8 queens, none attacking\n👑{8}\n1 of 12 boards solved\nhttps:\/\/domination\.ihtfy\.com$/u;
 
 /** @param {import('@playwright/test').Page} page @param {'shared' | 'copied'} name */
 async function logged(page, name) {

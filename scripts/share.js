@@ -2,23 +2,39 @@
 
 const LINK = 'https://domination.ihtfy.com';
 
+const PIECES = {
+  K: { name: 'kings', emoji: '🤴' },
+  Q: { name: 'queens', emoji: '👑' },
+  R: { name: 'rooks', emoji: '🏰' },
+  B: { name: 'bishops', emoji: '⛪' },
+  N: { name: 'knights', emoji: '🐴' },
+  P: { name: 'pawns', emoji: '💂' },
+};
+const ROW = 8;
+
 /** @typedef {'MIN' | 'MAX'} Mode */
-/** @typedef {Record<Mode, Record<string, { pb: number, wr: number }>>} Scores */
+/** @typedef {keyof typeof PIECES} Piece */
+/** @typedef {Record<Mode, Record<Piece, { pb: number, wr: number }>>} Scores */
 
 /**
- * The result as text: the puzzle just solved, a square for each piece (fewest pieces in the first
- * row, most in the second), how many are solved, and the link. It never shows the board.
+ * The result as text: the puzzle just solved, its pieces lined up in rows, how many boards are
+ * solved, and the link. It never says where a piece stood.
  * @param {Scores} scores
  * @param {Mode} mode
- * @param {string} name the piece just solved, such as "Queen"
+ * @param {Piece} piece the piece just solved, such as "Q"
  */
-export function shareText(scores, mode, name) {
-  const rows = [scores.MIN, scores.MAX].map(row => Object.values(row).map(({ pb, wr }) => pb === wr));
-  const all = rows.flat();
+export function shareText(scores, mode, piece) {
+  const { name, emoji } = PIECES[piece];
+  const count = scores[mode][piece].wr;
+  const rows = Array.from({ length: Math.ceil(count / ROW) }, (_, row) =>
+    emoji.repeat(Math.min(ROW, count - row * ROW)));
+  const boards = [scores.MIN, scores.MAX].flatMap(row => Object.values(row));
+  const solved = boards.filter(({ pb, wr }) => pb === wr).length;
   return [
-    `Chess Domination · ${mode === 'MIN' ? 'Fewest' : 'Most'} ${name.toLowerCase()}s`,
-    ...rows.map(row => row.map(solved => solved ? '🟩' : '⬛').join('')),
-    `${String(all.filter(Boolean).length)} of ${String(all.length)} solved`,
+    'Chess Domination',
+    `${String(count)} ${name}, ${mode === 'MIN' ? 'every square covered' : 'none attacking'}`,
+    ...rows,
+    `${String(solved)} of ${String(boards.length)} boards solved`,
     LINK,
   ].join('\n');
 }
