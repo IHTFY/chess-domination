@@ -880,7 +880,7 @@ window.addEventListener('pointerup', event => {
   gesture = null;
 });
 window.addEventListener('pointercancel', event => {
-  if (gesture && event.pointerId === gesture.pointerId) cancelDrag();
+  if (gesture ? event.pointerId === gesture.pointerId : dragging) cancelDrag();
 });
 board.addEventListener('drag-start', event => {
   if (gesture && !gesture.moved) event.preventDefault();
