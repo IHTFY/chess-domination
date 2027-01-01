@@ -37,3 +37,33 @@ test('a drop whose dragged piece element is gone during the snap still ends the 
   await expect.poll(() => board.evaluate(el => el.position)).toEqual({ b3: 'wN' });
   expect(errors).toEqual([]);
 });
+
+test('a second finger moving or lifting does not cancel a primary tap on the board', async ({ page }) => {
+  await page.goto('/');
+  await page.waitForFunction(() => document.querySelector('#board')?.draggablePieces);
+  await page.evaluate(() => {
+    const board = document.querySelector('#board');
+    const a1 = board.shadowRoot.querySelector('[data-square="a1"]');
+    const h8 = board.shadowRoot.querySelector('[data-square="h8"]');
+    const a1Rect = a1.getBoundingClientRect();
+    const h8Rect = h8.getBoundingClientRect();
+    const a1x = a1Rect.left + a1Rect.width / 2;
+    const a1y = a1Rect.top + a1Rect.height / 2;
+    const h8x = h8Rect.left + h8Rect.width / 2;
+    const h8y = h8Rect.top + h8Rect.height / 2;
+
+    a1.dispatchEvent(new PointerEvent('pointerdown', {
+      bubbles: true, composed: true, pointerId: 1, isPrimary: true, button: 0, clientX: a1x, clientY: a1y,
+    }));
+    window.dispatchEvent(new PointerEvent('pointermove', {
+      bubbles: true, pointerId: 2, isPrimary: false, clientX: h8x, clientY: h8y,
+    }));
+    window.dispatchEvent(new PointerEvent('pointerup', {
+      bubbles: true, pointerId: 2, isPrimary: false, clientX: h8x, clientY: h8y,
+    }));
+    window.dispatchEvent(new PointerEvent('pointerup', {
+      bubbles: true, pointerId: 1, isPrimary: true, clientX: a1x, clientY: a1y,
+    }));
+  });
+  await expect.poll(() => page.evaluate(() => document.querySelector('#board').position)).toEqual({ a1: 'wQ' });
+});
