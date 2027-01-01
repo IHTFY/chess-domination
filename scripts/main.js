@@ -603,17 +603,19 @@ function readNewerScores() {
   return stored;
 }
 
-function saveScores(record, boardChanged = true) {
+function saveScores(record, boardChanged, fen) {
   return withScoresLock(() => {
     const stored = readNewerScores();
     if (stored) {
+      // A missed reset or site-data clear must not be undone by a non-board-change update (such as toggling highlights).
       if (!sameGeneration(scores, stored) && !boardChanged) {
-        markBoardUnrecorded();
+        if (objToFen(board.position) === fen) markBoardUnrecorded();
         record = null;
       }
       takeScores(mergeScores(scores, stored));
     }
-    if (record) {
+    if (record && (boardChanged || fen !== resetFen)) {
+      if (boardChanged && resetFen === fen) resetFen = null;
       const { mode, piece, count } = record;
       scores[mode][piece].pb = Math[mode.toLowerCase()](scores[mode][piece].pb, count);
     }
@@ -644,7 +646,7 @@ function updateStats(pos) {
   // An example or a board already showing during Reset scores never records a best.
   const record = valid && !isEmpty(pos) && fen !== exampleFen && fen !== resetFen
     ? { mode: gameMode, piece: types[0], count: counts[types[0]] } : null;
-  saveScores(record, boardChanged);
+  saveScores(record, boardChanged, fen);
   writeStored('gameMode', gameMode);
   animateNumber($('pieceCount'), count);
   animateNumber($('optimalCount'), target);

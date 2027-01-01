@@ -649,38 +649,56 @@ test('a reset in another tab or missed before pageshow is not undone by toggling
   const second = await context.newPage();
   await ready(first);
   await ready(second);
-  await first.getByRole('button', { name: 'Place queen', exact: true }).click();
-  await placeQueens(first, ['a1', 'b5', 'c8', 'd6', 'e3', 'f7', 'g2', 'h4']);
-  await expect(first.locator('#solvedPanel')).toBeVisible();
-  await first.locator('#backBtn').focus();
-  await first.keyboard.press('Enter');
-  await expect(first.locator('#solvedPanel')).toBeHidden();
+  const queens = ['a1', 'b5', 'c8', 'd6', 'e3', 'f7', 'g2', 'h4'];
+  const waitScoresLock = () => first.evaluate(() => navigator.locks.request('chess-domination-scores', () => {}));
+  const solveAndReturn = async () => {
+    await first.click('#clearBtn');
+    await expect.poll(() => first.evaluate(() => Object.keys(document.querySelector('#board').position).length)).toBe(0);
+    await first.getByRole('button', { name: 'Place queen', exact: true }).click();
+    await placeQueens(first, queens);
+    await expect(first.locator('#solvedPanel')).toBeVisible();
+    await first.locator('#backBtn').focus();
+    await first.keyboard.press('Enter');
+    await expect(first.locator('#solvedPanel')).toBeHidden();
+    await expect.poll(() => first.evaluate(() => JSON.parse(localStorage.getItem('scores')).MAX.Q.pb)).toBe(8);
+  };
+  const writeReset = (resets, generation) => first.evaluate(({ resets: count, generation: id }) => {
+    localStorage.setItem('scores', JSON.stringify({
+      resets: count,
+      generation: id,
+      MAX: { K: { pb: 0, wr: 16 }, Q: { pb: 0, wr: 8 }, R: { pb: 0, wr: 8 }, B: { pb: 0, wr: 14 }, N: { pb: 0, wr: 32 }, P: { pb: 0, wr: 32 } },
+      MIN: { K: { pb: 64, wr: 9 }, Q: { pb: 64, wr: 5 }, R: { pb: 64, wr: 8 }, B: { pb: 64, wr: 8 }, N: { pb: 64, wr: 12 }, P: { pb: 64, wr: 28 } },
+    }));
+  }, { resets, generation });
+
+  await solveAndReturn();
   await second.click('#statsBtn');
   await second.click('#resetBtn');
   await second.click('#confirmReset');
   await expect.poll(() => first.evaluate(() => JSON.parse(localStorage.getItem('scores')).MAX.Q.pb)).toBe(0);
   await first.click('#highlightSwitch');
   await expect(first.locator('#highlightSwitch')).toHaveAttribute('aria-pressed', 'false');
+  await waitScoresLock();
   await first.click('#statsBtn');
   await expect(first.locator('#queenBest')).toHaveText('–');
   expect(await first.evaluate(() => JSON.parse(localStorage.getItem('scores')).MAX.Q.pb)).toBe(0);
   await first.keyboard.press('Escape');
 
-  // Even if storage was reset while first missed the storage event, toggling highlights must not restore the old best.
-  await first.evaluate(() => {
-    localStorage.setItem('scores', JSON.stringify({
-      resets: 2,
-      generation: 'missed-event',
-      MAX: { K: { pb: 0, wr: 16 }, Q: { pb: 0, wr: 8 }, R: { pb: 0, wr: 8 }, B: { pb: 0, wr: 14 }, N: { pb: 0, wr: 32 }, P: { pb: 0, wr: 32 } },
-      MIN: { K: { pb: 64, wr: 9 }, Q: { pb: 64, wr: 5 }, R: { pb: 64, wr: 8 }, B: { pb: 64, wr: 8 }, N: { pb: 64, wr: 12 }, P: { pb: 64, wr: 28 } },
-    }));
-  });
+  // Rebuild so the board is recorded again, then simulate a missed reset before toggling highlights.
+  await solveAndReturn();
+  await writeReset(2, 'missed-event');
   await first.click('#highlightSwitch');
   await expect(first.locator('#highlightSwitch')).toHaveAttribute('aria-pressed', 'true');
-  await expect.poll(() => first.evaluate(() => JSON.parse(localStorage.getItem('scores')).MAX.Q.pb)).toBe(0);
+  await waitScoresLock();
+  expect(await first.evaluate(() => JSON.parse(localStorage.getItem('scores')).MAX.Q.pb)).toBe(0);
+
+  // Rebuild again, then simulate a reset before pageshow restore followed by a highlight toggle.
+  await solveAndReturn();
+  await writeReset(3, 'pageshow-reset');
   await first.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
   await first.click('#highlightSwitch');
   await expect(first.locator('#highlightSwitch')).toHaveAttribute('aria-pressed', 'false');
+  await waitScoresLock();
   expect(await first.evaluate(() => JSON.parse(localStorage.getItem('scores')).MAX.Q.pb)).toBe(0);
 });
 
