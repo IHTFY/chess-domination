@@ -585,6 +585,10 @@ function renderScores(pos) {
     ? '+ means extra pieces above the minimum.' : '− means missing pieces below the maximum.');
 }
 
+function markBoardUnrecorded() {
+  resetFen = isEmpty(board.position) ? null : objToFen(board.position);
+}
+
 function takeScores(next) {
   if (next.cleared && !scores.cleared) clearNoticeDue = true;
   scores = next;
@@ -660,7 +664,7 @@ function updateStats(pos) {
   else if (gameMode === 'MAX' && issues.length) $('hint').textContent = 'Some pieces are attacking. Tap a piece to remove it.';
   else $('hint').textContent = `Tap or drag to place a ${names[selected].toLowerCase()}. Tap again to remove it.`;
   highlight(hints ? issues : [], gameMode);
-  const solved = valid && count === target && fen !== exampleFen;
+  const solved = valid && count === target && fen !== exampleFen && fen !== resetFen;
   const nextSolvedBoard = solved ? `${gameMode}-${selected}-${fen}` : null;
   if (nextSolvedBoard !== solvedBoard) {
     cancelCompletion();
@@ -683,7 +687,7 @@ function celebrate({ count, piece, mode, fen }) {
   const key = `${mode}-${piece}-${count}-${++solves}`;
   const open = () => {
     stopWaitingForDialog = null;
-    if (gameMode !== mode || selected !== piece || board.fen() !== fen || fen === exampleFen) return;
+    if (gameMode !== mode || selected !== piece || board.fen() !== fen || fen === exampleFen || fen === resetFen) return;
     if (!results.hidden) return;
     const dialog = document.querySelector('dialog[open]');
     if (dialog) {
@@ -1049,7 +1053,7 @@ $('confirmReset').addEventListener('click', () => {
     // With storage empty, as far as this tab knows, there are no stored scores to replace later, so a failed write
     // leaves nothing pending.
     resetBase = written || base.cleared ? null : base;
-    resetFen = isEmpty(board.position) ? null : objToFen(board.position);
+    markBoardUnrecorded();
     takeScores(!written && base.cleared ? clearedScores() : next);
     renderScores(board.position);
   });
@@ -1075,13 +1079,13 @@ addEventListener('storage', event => {
   if (isClear && (!current || current.cleared)) {
     // While storage can't be read, it may still hold the scores from before a reset, so that reset stays pending.
     if (current) resetBase = null;
-    resetFen = isEmpty(board.position) ? null : objToFen(board.position);
+    markBoardUnrecorded();
     scores = clearedScores();
     clearNoticeDue = false;
   } else {
     const stored = readNewerScores();
     if (!stored) return;
-    if (stored.resets > scores.resets) resetFen = isEmpty(board.position) ? null : objToFen(board.position);
+    if (!sameGeneration(scores, stored)) markBoardUnrecorded();
     const merges = scores.generation
       ? scores.generation === stored.generation
       : scores.cleared && isCurrentSave;
@@ -1092,7 +1096,11 @@ addEventListener('storage', event => {
 // A tab restored from the page cache missed any storage events while it was away.
 addEventListener('pageshow', event => {
   if (!event.persisted) return;
-  mergeStoredScores();
+  const stored = readNewerScores();
+  if (stored) {
+    if (!sameGeneration(scores, stored)) markBoardUnrecorded();
+    takeScores(mergeScores(scores, stored));
+  }
   renderScores(board.position);
   // With storage blocked, this tab keeps the theme it has.
   try { window.setTheme(localStorage.getItem('theme')); } catch { return; }

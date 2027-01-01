@@ -1,7 +1,7 @@
 // @ts-nocheck -- existing strict-lint exception, tracked in #54
 // Stamped by `pnpm sw:stamp` from the contents of every precached file, so any
 // change to the app changes this file byte-for-byte and browsers install an update.
-const VERSION = 'fb8d5954bcb2';
+const VERSION = '0c77b6058095';
 const CACHE_PREFIX = `chess-domination-${self.registration.scope}-`;
 const CACHE_NAME = `${CACHE_PREFIX}${VERSION}`;
 

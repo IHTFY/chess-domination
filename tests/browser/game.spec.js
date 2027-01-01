@@ -633,9 +633,35 @@ test('toggling highlights after Reset scores does not re-record the solved board
   await page.keyboard.press('Escape');
   await page.click('#highlightSwitch');
   await expect(page.locator('#highlightSwitch')).toHaveAttribute('aria-pressed', 'false');
+  await page.click('#dominationBtn');
+  await page.click('#nonAttackingBtn');
+  await expect(page.locator('#solvedPanel')).toBeHidden();
   await page.click('#statsBtn');
   await expect(page.locator('#queenBest')).toHaveText('–');
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('scores')).MAX.Q.pb)).toBe(0);
+});
+
+test('a reset in another tab is not undone by toggling highlights on a solved board', async ({ context }) => {
+  await context.route(/^https?:\/\/(?!127\.0\.0\.1:8765(?:\/|$))/, route => route.abort());
+  const first = await context.newPage();
+  const second = await context.newPage();
+  await ready(first);
+  await ready(second);
+  await first.getByRole('button', { name: 'Place queen', exact: true }).click();
+  await placeQueens(first, ['a1', 'b5', 'c8', 'd6', 'e3', 'f7', 'g2', 'h4']);
+  await expect(first.locator('#solvedPanel')).toBeVisible();
+  await first.locator('#backBtn').focus();
+  await first.keyboard.press('Enter');
+  await expect(first.locator('#solvedPanel')).toBeHidden();
+  await second.click('#statsBtn');
+  await second.click('#resetBtn');
+  await second.click('#confirmReset');
+  await expect.poll(() => first.evaluate(() => JSON.parse(localStorage.getItem('scores')).MAX.Q.pb)).toBe(0);
+  await first.click('#highlightSwitch');
+  await expect(first.locator('#highlightSwitch')).toHaveAttribute('aria-pressed', 'false');
+  await first.click('#statsBtn');
+  await expect(first.locator('#queenBest')).toHaveText('–');
+  expect(await first.evaluate(() => JSON.parse(localStorage.getItem('scores')).MAX.Q.pb)).toBe(0);
 });
 
 test('two tabs keep each other\'s records, and a reset in one reaches the other', async ({ context }) => {
