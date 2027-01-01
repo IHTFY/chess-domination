@@ -617,6 +617,27 @@ test('reset asks first, and keeping the scores changes nothing', async ({ page }
   await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('scores')).MAX.Q.pb)).toBe(0);
 });
 
+test('toggling highlights after Reset scores does not re-record the solved board still showing', async ({ page }) => {
+  await ready(page);
+  await page.getByRole('button', { name: 'Place queen', exact: true }).click();
+  await placeQueens(page, ['a1', 'b5', 'c8', 'd6', 'e3', 'f7', 'g2', 'h4']);
+  await expect(page.locator('#solvedPanel')).toBeVisible();
+  await page.locator('#backBtn').focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#solvedPanel')).toBeHidden();
+  await page.click('#statsBtn');
+  await expect(page.locator('#queenBest')).toHaveText('8');
+  await page.click('#resetBtn');
+  await page.click('#confirmReset');
+  await expect(page.locator('#queenBest')).toHaveText('–');
+  await page.keyboard.press('Escape');
+  await page.click('#highlightSwitch');
+  await expect(page.locator('#highlightSwitch')).toHaveAttribute('aria-pressed', 'false');
+  await page.click('#statsBtn');
+  await expect(page.locator('#queenBest')).toHaveText('–');
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('scores')).MAX.Q.pb)).toBe(0);
+});
+
 test('two tabs keep each other\'s records, and a reset in one reaches the other', async ({ context }) => {
   await context.route(/^https?:\/\/(?!127\.0\.0\.1:8765(?:\/|$))/, route => route.abort());
   const stored = page => page.evaluate(() => JSON.parse(localStorage.getItem('scores')));

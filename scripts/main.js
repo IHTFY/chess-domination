@@ -431,6 +431,7 @@ let solvedBoard = null;
 let completionTimer;
 let stopWaitingForDialog = null;
 let exampleFen = null;
+let resetFen = null;
 let solves = 0;
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const numberStates = new WeakMap();
@@ -629,10 +630,11 @@ function updateStats(pos) {
   const valid = types.length === 1 && issues.length === 0;
   const count = Object.keys(pos).length;
   const target = scores[gameMode][selected].wr;
-  // The example stays the example only until the board differs from it, so a cleared or edited board is the player's.
+  // The example or pre-reset board stays unrecorded only until the board differs from it.
   if (fen !== exampleFen) exampleFen = null;
-  // An example is shown, not solved, so it never records a best.
-  const record = valid && !isEmpty(pos) && fen !== exampleFen
+  if (fen !== resetFen) resetFen = null;
+  // An example or a board already showing during Reset scores never records a best.
+  const record = valid && !isEmpty(pos) && fen !== exampleFen && fen !== resetFen
     ? { mode: gameMode, piece: types[0], count: counts[types[0]] } : null;
   saveScores(record);
   writeStored('gameMode', gameMode);
@@ -1047,6 +1049,7 @@ $('confirmReset').addEventListener('click', () => {
     // With storage empty, as far as this tab knows, there are no stored scores to replace later, so a failed write
     // leaves nothing pending.
     resetBase = written || base.cleared ? null : base;
+    resetFen = isEmpty(board.position) ? null : objToFen(board.position);
     takeScores(!written && base.cleared ? clearedScores() : next);
     renderScores(board.position);
   });
@@ -1072,11 +1075,13 @@ addEventListener('storage', event => {
   if (isClear && (!current || current.cleared)) {
     // While storage can't be read, it may still hold the scores from before a reset, so that reset stays pending.
     if (current) resetBase = null;
+    resetFen = isEmpty(board.position) ? null : objToFen(board.position);
     scores = clearedScores();
     clearNoticeDue = false;
   } else {
     const stored = readNewerScores();
     if (!stored) return;
+    if (stored.resets > scores.resets) resetFen = isEmpty(board.position) ? null : objToFen(board.position);
     const merges = scores.generation
       ? scores.generation === stored.generation
       : scores.cleared && isCurrentSave;
