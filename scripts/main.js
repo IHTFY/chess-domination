@@ -603,14 +603,16 @@ function readNewerScores() {
   return stored;
 }
 
-function mergeStoredScores() {
-  const stored = readNewerScores();
-  if (stored) takeScores(mergeScores(scores, stored));
-}
-
-function saveScores(record) {
+function saveScores(record, boardChanged = true) {
   return withScoresLock(() => {
-    mergeStoredScores();
+    const stored = readNewerScores();
+    if (stored) {
+      if (!sameGeneration(scores, stored) && !boardChanged) {
+        markBoardUnrecorded();
+        record = null;
+      }
+      takeScores(mergeScores(scores, stored));
+    }
     if (record) {
       const { mode, piece, count } = record;
       scores[mode][piece].pb = Math[mode.toLowerCase()](scores[mode][piece].pb, count);
@@ -626,8 +628,10 @@ function saveScores(record) {
 }
 
 function updateStats(pos) {
+  const previousFen = objToFen(latestPosition);
   latestPosition = pos;
   const fen = objToFen(pos);
+  const boardChanged = fen !== previousFen;
   const counts = countPieces(pos);
   const types = pieces.filter(piece => counts[piece] > 0);
   const issues = findIssues(pos, gameMode);
@@ -640,7 +644,7 @@ function updateStats(pos) {
   // An example or a board already showing during Reset scores never records a best.
   const record = valid && !isEmpty(pos) && fen !== exampleFen && fen !== resetFen
     ? { mode: gameMode, piece: types[0], count: counts[types[0]] } : null;
-  saveScores(record);
+  saveScores(record, boardChanged);
   writeStored('gameMode', gameMode);
   animateNumber($('pieceCount'), count);
   animateNumber($('optimalCount'), target);
@@ -1045,6 +1049,7 @@ $('resetBtn').addEventListener('click', () => $('resetConfirm').showModal());
 $('cancelReset').addEventListener('click', () => $('resetConfirm').close());
 $('confirmReset').addEventListener('click', () => {
   $('resetConfirm').close();
+  markBoardUnrecorded();
   withScoresLock(() => {
     const base = readScores() ?? resetBase ?? scores;
     const resets = Math.max(scores.resets, base.resets) + 1;
@@ -1053,7 +1058,6 @@ $('confirmReset').addEventListener('click', () => {
     // With storage empty, as far as this tab knows, there are no stored scores to replace later, so a failed write
     // leaves nothing pending.
     resetBase = written || base.cleared ? null : base;
-    markBoardUnrecorded();
     takeScores(!written && base.cleared ? clearedScores() : next);
     renderScores(board.position);
   });
@@ -1085,10 +1089,10 @@ addEventListener('storage', event => {
   } else {
     const stored = readNewerScores();
     if (!stored) return;
-    if (!sameGeneration(scores, stored)) markBoardUnrecorded();
     const merges = scores.generation
       ? scores.generation === stored.generation
       : scores.cleared && isCurrentSave;
+    if (!merges || !sameGeneration(scores, stored)) markBoardUnrecorded();
     takeScores(merges ? mergeScores(scores, stored) : stored);
   }
   renderScores(board.position);
