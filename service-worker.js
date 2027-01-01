@@ -1,7 +1,7 @@
 // @ts-nocheck -- existing strict-lint exception, tracked in #54
 // Stamped by `pnpm sw:stamp` from the contents of every precached file, so any
 // change to the app changes this file byte-for-byte and browsers install an update.
-const VERSION = 'c59b06801bb7';
+const VERSION = '36e97502a042';
 const CACHE_PREFIX = `chess-domination-${self.registration.scope}-`;
 const CACHE_NAME = `${CACHE_PREFIX}${VERSION}`;
 
@@ -49,7 +49,6 @@ const FILES_TO_CACHE = [
 
 const assetURLs = new Set(FILES_TO_CACHE.map(path => new URL(path, self.registration.scope).href));
 const indexURL = new URL('./index.html', self.registration.scope).href;
-const NAVIGATION_TIMEOUT_MS = 3000;
 
 self.addEventListener('install', event => {
   // No skipWaiting here: the page decides when the new version takes over, so an
@@ -71,29 +70,11 @@ self.addEventListener('activate', event => {
     await Promise.all(names
       .filter(name => name.startsWith(CACHE_PREFIX) && name !== CACHE_NAME)
       .map(name => caches.delete(name)));
-    await self.registration.navigationPreload?.enable();
+    // Turn off any navigation preload left enabled by an older worker.
+    await self.registration.navigationPreload?.disable();
     await self.clients.claim();
   })());
 });
-
-// Network first with a short timeout so a flaky connection falls back to the
-// cached shell quickly instead of hanging; fresh HTML wins whenever it is reachable.
-async function handleNavigation(event) {
-  const cache = await caches.open(CACHE_NAME);
-  const cached = () => cache.match(indexURL);
-  const network = (async () => {
-    const response = await (event.preloadResponse || fetch(event.request));
-    if (!response || !response.ok) throw new Error('bad navigation response');
-    return response;
-  })();
-  const timeout = new Promise((_, reject) => setTimeout(reject, NAVIGATION_TIMEOUT_MS, new Error('timeout')));
-  try {
-    return await Promise.race([network, timeout]);
-  } catch {
-    network.catch(() => {});
-    return (await cached()) || network;
-  }
-}
 
 self.addEventListener('fetch', event => {
   if (event.request.method !== 'GET') return;
@@ -102,16 +83,14 @@ self.addEventListener('fetch', event => {
   // The shared ad loader (ihtfy.com/ads/) can share this origin; it always goes to the network.
   if (url.pathname.startsWith('/ads/')) return;
 
-  if (event.request.mode === 'navigate' && url.href.startsWith(self.registration.scope)) {
-    event.respondWith(handleNavigation(event));
-    return;
-  }
-  // Versioned precache: files only change together with a new service worker.
+  const pageURL = url.origin + url.pathname;
+  const isAppNavigation = event.request.mode === 'navigate'
+    && (pageURL === self.registration.scope || pageURL === indexURL);
+  // Versioned precache: HTML and assets only change together with a new service worker.
   const assetURL = new URL(url.pathname, url.origin).href;
-  if (assetURLs.has(assetURL)) {
-    event.respondWith((async () => {
-      const cache = await caches.open(CACHE_NAME);
-      return await cache.match(assetURL) || fetch(event.request);
-    })());
-  }
+  if (!isAppNavigation && !assetURLs.has(assetURL)) return;
+  event.respondWith((async () => {
+    const cache = await caches.open(CACHE_NAME);
+    return await cache.match(isAppNavigation ? indexURL : assetURL) || fetch(event.request);
+  })());
 });

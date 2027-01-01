@@ -1,8 +1,59 @@
 // @ts-nocheck -- existing strict-lint exception, tracked in #54
+import { createServer } from 'node:http';
 import { readFileSync, writeFileSync } from 'node:fs';
+import { extname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { test, expect } from '@playwright/test';
 
+const rootDir = fileURLToPath(new URL('../../', import.meta.url));
 const workerPath = new URL('../../service-worker.js', import.meta.url);
+const mimeTypes = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.mp3': 'audio/mpeg',
+  '.xml': 'application/xml',
+};
+
+async function startVersionedServer() {
+  let version = 'v1';
+  const server = createServer((req, res) => {
+    const pathname = new URL(req.url, 'http://127.0.0.1').pathname;
+    const rel = pathname === '/' ? 'index.html' : pathname.slice(1);
+    const full = resolve(rootDir, rel);
+    if (!full.startsWith(rootDir)) {
+      res.writeHead(403).end();
+      return;
+    }
+    try {
+      let body = readFileSync(full);
+      const ext = extname(full);
+      if (rel === 'index.html') {
+        body = Buffer.from(body.toString('utf8').replace('<html ', `<html data-app-version="${version}" `));
+      } else if (rel === 'scripts/utils.js') {
+        body = Buffer.from(`${body.toString('utf8')}\nglobalThis.__SCRIPT_VERSION = '${version}';\n`);
+      } else if (rel === 'service-worker.js') {
+        body = Buffer.from(body.toString('utf8').replace(/const VERSION = '[^']*';/, `const VERSION = 'test-${version}';`));
+      }
+      res.writeHead(200, { 'Content-Type': mimeTypes[ext] ?? 'application/octet-stream', 'Cache-Control': 'no-store' });
+      res.end(body);
+    } catch {
+      res.writeHead(404).end();
+    }
+  });
+  await new Promise(resolveListen => server.listen(0, '127.0.0.1', resolveListen));
+  const { port } = server.address();
+  return {
+    origin: `http://127.0.0.1:${port}`,
+    setVersion: next => { version = next; },
+    close: () => new Promise(resolveClose => server.close(resolveClose)),
+  };
+}
 
 test('manifest parses and declares decodable icons with accurate sizes and safe masks', async ({ page, context }) => {
   await context.route(/^https?:\/\/(?!127\.0\.0\.1:8765(?:\/|$))/, route => route.abort());
@@ -107,4 +158,95 @@ test('the Solved screen adds no element for the rosette, so a stale cached style
   });
   expect(extra).toBe(0);
   await context.close();
+});
+
+test('reloading after a deploy keeps HTML and scripts on the same version until Update is pressed', async ({ browser }) => {
+  const srv = await startVersionedServer();
+  const context = await browser.newContext();
+  try {
+    await context.route(/^https?:\/\/(?!127\.0\.0\.1(?::\d+)?(?:\/|$))/, route => route.abort());
+    const page = await context.newPage();
+    await page.goto(`${srv.origin}/`);
+    await page.waitForFunction(() => navigator.serviceWorker.controller);
+    const initial = await page.evaluate(() => ({
+      html: document.documentElement.dataset.appVersion,
+      script: globalThis.__SCRIPT_VERSION,
+    }));
+    expect(initial).toEqual({ html: 'v1', script: 'v1' });
+
+    srv.setVersion('v2');
+    await page.reload();
+    await page.waitForFunction(() => document.querySelector('#board')?.draggablePieces);
+    const reloaded = await page.evaluate(() => ({
+      html: document.documentElement.dataset.appVersion,
+      script: globalThis.__SCRIPT_VERSION,
+    }));
+    expect(reloaded).toEqual({ html: 'v1', script: 'v1' });
+
+    const action = page.locator('.toast .toast-action');
+    await expect(action).toBeVisible();
+    const updated = page.waitForEvent('load');
+    await action.click();
+    await updated;
+    await page.waitForFunction(() => document.querySelector('#board')?.draggablePieces);
+    const afterUpdate = await page.evaluate(() => ({
+      html: document.documentElement.dataset.appVersion,
+      script: globalThis.__SCRIPT_VERSION,
+    }));
+    expect(afterUpdate).toEqual({ html: 'v2', script: 'v2' });
+  } finally {
+    await context.close();
+    await srv.close();
+  }
+});
+
+test('pressing Update in one tab reloads only that tab and preserves another tab board', async ({ browser }) => {
+  const srv = await startVersionedServer();
+  const context = await browser.newContext();
+  try {
+    await context.route(/^https?:\/\/(?!127\.0\.0\.1(?::\d+)?(?:\/|$))/, route => route.abort());
+    const tabA = await context.newPage();
+    await tabA.goto(`${srv.origin}/`);
+    await tabA.waitForFunction(() => navigator.serviceWorker.controller);
+    await tabA.waitForFunction(() => document.querySelector('#board')?.draggablePieces);
+
+    const tabB = await context.newPage();
+    await tabB.goto(`${srv.origin}/`);
+    await tabB.waitForFunction(() => navigator.serviceWorker.controller);
+    await tabB.waitForFunction(() => document.querySelector('#board')?.draggablePieces);
+    await tabB.getByRole('button', { name: 'a 1, empty', exact: true }).click();
+    await expect.poll(() => tabB.evaluate(() => document.querySelector('#board').position)).toEqual({ a1: 'wQ' });
+
+    let tabBReloaded = false;
+    tabB.on('load', () => { tabBReloaded = true; });
+
+    srv.setVersion('v2');
+    await tabA.evaluate(() => navigator.serviceWorker.getRegistration().then(reg => reg.update()));
+    const actionA = tabA.locator('.toast .toast-action');
+    await expect(actionA).toBeVisible();
+    const reloadedA = tabA.waitForEvent('load');
+    await actionA.click();
+    await reloadedA;
+    await tabA.waitForFunction(() => document.querySelector('#board')?.draggablePieces);
+    expect(await tabA.evaluate(() => document.documentElement.dataset.appVersion)).toBe('v2');
+
+    // Tab B keeps its board and does not reload on Tab A's Update click.
+    await expect.poll(() => tabB.evaluate(() => ({
+      pos: document.querySelector('#board').position,
+      ver: document.documentElement.dataset.appVersion,
+    }))).toEqual({ pos: { a1: 'wQ' }, ver: 'v1' });
+    expect(tabBReloaded).toBe(false);
+
+    // Tab B can still reload to the new version when the player accepts Update there.
+    const actionB = tabB.locator('.toast .toast-action');
+    await expect(actionB).toBeVisible();
+    const reloadedB = tabB.waitForEvent('load');
+    await actionB.click();
+    await reloadedB;
+    await tabB.waitForFunction(() => document.querySelector('#board')?.draggablePieces);
+    expect(await tabB.evaluate(() => document.documentElement.dataset.appVersion)).toBe('v2');
+  } finally {
+    await context.close();
+    await srv.close();
+  }
 });

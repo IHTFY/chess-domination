@@ -59,14 +59,16 @@ alongside the change. No dependency update is deployed merely by editing the man
 
 ## Offline caching and saved data
 
-The service worker precaches the app and serves known assets from its cache. Navigation
-is network-first with a 3 second timeout, falling back to the cached shell when offline
-or on a flaky connection. Run `pnpm sw:stamp` after changing any precached file (or
+The service worker precaches the app and serves both the HTML shell and known assets
+cache-first from the same versioned cache, falling back to the network if an entry is
+missing. Keeping HTML and scripts on the same cache version prevents a deploy from mixing
+new markup with cached scripts. Run `pnpm sw:stamp` after changing any precached file (or
 add new runtime files to `FILES_TO_CACHE` first): it stamps a content hash into
 `service-worker.js` as the cache version, and `pnpm check` fails if the stamp is stale.
 
 Updates never apply mid-game. A new worker installs in the background and waits; the page
-shows an "Update" toast, and choosing it activates the new worker and reloads. The page
+shows an "Update" toast, and choosing it activates the new worker and reloads that tab
+only, leaving other open tabs intact until they choose Update. The page
 also checks for updates hourly and whenever it becomes visible. Cache names include this
 app's registration scope; activation deletes only older caches with that prefix. The old
 generic `static-cache-v1` cache is deliberately left alone because its name does not
