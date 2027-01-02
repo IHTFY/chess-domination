@@ -148,3 +148,70 @@ test('a page from before the Share button still starts', async ({ page }) => {
   await expect(page.locator('#shareBtn')).toHaveCount(0);
   expect(errors).toEqual([]);
 });
+
+test('a cross-tab score reset while Results is open does not drop the shared solved count to 0', async ({ page }) => {
+  await page.route(/^https?:\/\/(?!127\.0\.0\.1:8765(?:\/|$))/, route => route.abort());
+  await stub(page, { touch: false, sheet: 'opens' });
+  await page.goto('/');
+  for (const square of eightQueens)
+    await page.getByRole('button', { name: `${square.charAt(0)} ${square.charAt(1)}, empty`, exact: true }).click();
+  await expect(page.locator('#solvedPanel')).toBeVisible();
+
+  // Wait for the solved record to be persisted, then simulate another tab resetting scores while Results stays open.
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        /** @type {{ MAX?: { Q?: { pb?: number } } }} */
+        const saved = /** @type {{ MAX?: { Q?: { pb?: number } } }} */ (
+          /** @type {unknown} */ (JSON.parse(localStorage.getItem('scores') ?? '{}'))
+        );
+        return saved.MAX?.Q?.pb;
+      }),
+    )
+    .toBe(8);
+  await page.evaluate(() => {
+    const raw = localStorage.getItem('scores');
+    /** @type {{ resets?: number, generation?: string | null, MAX: Record<string, { pb: number, wr: number }>, MIN: Record<string, { pb: number, wr: number }> }} */
+    const parsed = /** @type {{ resets?: number, generation?: string | null, MAX: Record<string, { pb: number, wr: number }>, MIN: Record<string, { pb: number, wr: number }> }} */ (
+      /** @type {unknown} */ (JSON.parse(raw ?? '{}'))
+    );
+    const reset = structuredClone(parsed);
+    for (const entry of Object.values(reset.MAX)) entry.pb = 0;
+    for (const entry of Object.values(reset.MIN)) entry.pb = 64;
+    reset.resets = (reset.resets ?? 0) + 1;
+    reset.generation = 'remote-reset';
+    const nextRaw = JSON.stringify(reset);
+    localStorage.setItem('scores', nextRaw);
+    window.dispatchEvent(new StorageEvent('storage', { key: 'scores', oldValue: raw, newValue: nextRaw }));
+  });
+
+  await page.locator('#shareBtn').click();
+  await expect(page.locator('#shareBtn')).toHaveText('Copied');
+  expect(await logged(page, 'copied')).toMatch(RESULT);
+});
+
+test('when Clipboard API rejects, Share copies the result through the textarea fallback', async ({ page }) => {
+  await page.route(/^https?:\/\/(?!127\.0\.0\.1:8765(?:\/|$))/, route => route.abort());
+  await page.addInitScript(() => {
+    const realMatch = window.matchMedia.bind(window);
+    window.matchMedia = (query) =>
+      query === '(pointer: coarse)' ? /** @type {MediaQueryList} */ ({ matches: false }) : realMatch(query);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: () => Promise.reject(new DOMException('', 'NotAllowedError')) },
+    });
+    document.addEventListener('copy', () => {
+      const active = document.activeElement;
+      const copied = active instanceof HTMLTextAreaElement
+        ? active.value.slice(active.selectionStart, active.selectionEnd)
+        : (window.getSelection()?.toString() ?? '');
+      document.documentElement.dataset.copied = JSON.stringify(copied);
+    });
+  });
+  await page.goto('/');
+  for (const square of eightQueens)
+    await page.getByRole('button', { name: `${square.charAt(0)} ${square.charAt(1)}, empty`, exact: true }).click();
+  await page.locator('#shareBtn').click();
+  await expect(page.locator('#shareBtn')).toHaveText('Copied');
+  expect(await logged(page, 'copied')).toMatch(RESULT);
+});

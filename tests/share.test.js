@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { shareText } from '../scripts/share.js';
+import { share, shareText } from '../scripts/share.js';
 import { defaultScores } from '../scripts/storage.js';
 
 const pieces = /** @type {const} */ (['K', 'Q', 'R', 'B', 'N', 'P']);
@@ -70,5 +70,80 @@ void test('every result uses only emoji any phone draws in color, and fits one p
     for (const symbol of symbols) assert.match(symbol, /^\p{Emoji_Presentation}$/u);
     // A post counts an emoji as 2 characters and a link as 23. `length` counts 1 or 2 per emoji.
     assert.ok(text.replace(/https:\S+/, '').length + symbols.length + 23 < 280);
+  }
+});
+
+void test('share falls back to textarea execCommand copy when navigator.clipboard is missing or rejects', async () => {
+  const prevNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const prevDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  const prevMatchMedia = Object.getOwnPropertyDescriptor(globalThis, 'matchMedia');
+  const prevHTMLElement = Object.getOwnPropertyDescriptor(globalThis, 'HTMLElement');
+
+  class FakeElement {
+    focused = false;
+    removed = false;
+    selected = false;
+    value = '';
+    readOnly = false;
+    style = { cssText: '' };
+    focus() { this.focused = true; }
+    select() { this.selected = true; }
+    setSelectionRange() {}
+    remove() { this.removed = true; }
+  }
+
+  /** @type {FakeElement[]} */
+  const appended = [];
+  const prevActive = new FakeElement();
+  /** @type {string[]} */
+  const commands = [];
+  let copiedValue = '';
+
+  Object.defineProperty(globalThis, 'HTMLElement', { configurable: true, value: FakeElement });
+  Object.defineProperty(globalThis, 'matchMedia', { configurable: true, value: () => ({ matches: false }) });
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    value: {
+      activeElement: prevActive,
+      body: {
+        appendChild(/** @type {FakeElement} */ el) {
+          appended.push(el);
+        },
+      },
+      createElement: () => new FakeElement(),
+      execCommand(/** @type {string} */ cmd) {
+        commands.push(cmd);
+        copiedValue = appended.at(-1)?.value ?? '';
+        return true;
+      },
+    },
+  });
+
+  try {
+    // Missing navigator.clipboard
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: {} });
+    assert.equal(await share('result text'), 'copied');
+    assert.deepEqual(commands, ['copy']);
+    assert.equal(copiedValue, 'result text');
+    assert.equal(appended[0]?.removed, true);
+    assert.equal(prevActive.focused, true);
+
+    // Rejecting navigator.clipboard.writeText
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: { clipboard: { writeText: () => Promise.reject(new Error('denied')) } },
+    });
+    assert.equal(await share('second result'), 'copied');
+    assert.equal(copiedValue, 'second result');
+    assert.equal(appended[1]?.removed, true);
+  } finally {
+    const restore = (/** @type {string} */ key, /** @type {PropertyDescriptor | undefined} */ desc) => {
+      if (desc) Object.defineProperty(globalThis, key, desc);
+      else Reflect.deleteProperty(globalThis, key);
+    };
+    restore('navigator', prevNavigator);
+    restore('document', prevDocument);
+    restore('matchMedia', prevMatchMedia);
+    restore('HTMLElement', prevHTMLElement);
   }
 });

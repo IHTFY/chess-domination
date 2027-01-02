@@ -740,7 +740,11 @@ function celebrate({ count, piece, mode, fen, version, boardChanged }) {
       ? `${count} ${name}s cover every square. That is the minimum.`
       : `${count} ${name}s and none attack another. That is the maximum.`;
     cancelDrag();
-    openResults(key);
+    // Snapshot solved progress as Results opens so a later cross-tab reset or pending lock
+    // write cannot change the shared count behind the open Results screen.
+    const snapshot = structuredClone(scores);
+    snapshot[mode][piece].pb = snapshot[mode][piece].wr;
+    openResults(key, shareText(snapshot, mode, piece));
   };
   completionTimer = setTimeout(open, 500);
 }
@@ -748,6 +752,7 @@ function celebrate({ count, piece, mode, fen, version, boardChanged }) {
 const results = $('solvedPanel');
 let focusBeforeResults = null;
 let resultsKey = null;
+let resultsShareText = '';
 let breakNext = false;
 
 // Dismissing Results reveals the board, piece tray, and Clear right under the button.
@@ -841,10 +846,11 @@ function startResultsTapGuard() {
 // The results replace the board and its controls, so the ad has no pop-up or backdrop around it
 // and nothing to cover it. The header buttons, the update toast and the ad beside the board are
 // out of sight meanwhile.
-function openResults(key) {
+function openResults(key, shared = '') {
   clearResultsTapGuard();
   focusBeforeResults = board.shadowRoot?.activeElement ?? document.activeElement;
   resultsKey = key;
+  resultsShareText = shared;
   document.querySelector('.layout').hidden = true;
   results.hidden = false;
   $('app').classList.add('on-results');
@@ -859,6 +865,7 @@ function openResults(key) {
 function closeResults({ guard = false } = {}) {
   if (results.hidden) return;
   resultsKey = null;
+  resultsShareText = '';
   breakNext = false;
   clearScreenAd(results);
   results.hidden = true;
@@ -1010,7 +1017,7 @@ $('playAgainBtn').addEventListener('click', event => {
 const SHARE_LABEL_MS = 2000;
 let shareLabelTimer = 0;
 async function shareResult() {
-  const outcome = await share(shareText(scores, gameMode, selected));
+  const outcome = await share(resultsShareText || shareText(scores, gameMode, selected));
   if (outcome !== 'copied' && outcome !== 'failed') return;
   $('shareBtn').textContent = outcome === 'copied' ? 'Copied' : 'Failed';
   $('shareStatus').textContent = outcome === 'copied' ? 'Copied' : "Couldn't copy";
