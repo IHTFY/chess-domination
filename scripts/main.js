@@ -427,7 +427,7 @@ let latestFen = objToFen(latestPosition);
 let boardVersion = 0;
 let localResetVersion = -1;
 let remoteResetVersion = -1;
-let pendingBoardSaveVersion = -1;
+const pendingBoardSaves = new Set();
 let focusedSquare = 'a1';
 let gesture = null;
 let dragging = false;
@@ -596,14 +596,12 @@ function markLocalReset() {
 }
 
 function markRemoteReset(version = boardVersion) {
-  // If a board-changing save for the current version has not started its lock callback yet,
-  // it will execute after this remote reset and belongs to the new generation.
-  if (version === pendingBoardSaveVersion) {
-    remoteResetVersion = Math.max(remoteResetVersion, version - 1);
-    return;
-  }
-  remoteResetVersion = Math.max(remoteResetVersion, version);
-  if (boardVersion === version) {
+  // Any board-changing save still waiting to enter the lock will run after this remote reset
+  // and belongs to the new generation, so only suppress versions before the earliest pending save.
+  let cutoff = version;
+  for (const pending of pendingBoardSaves) cutoff = Math.min(cutoff, pending - 1);
+  remoteResetVersion = Math.max(remoteResetVersion, cutoff);
+  if (cutoff === boardVersion) {
     cancelCompletion();
     solvedBoard = null;
   }
@@ -628,9 +626,9 @@ function readNewerScores() {
 }
 
 function saveScores(record, { boardChanged, version }) {
-  if (boardChanged) pendingBoardSaveVersion = version;
+  if (boardChanged) pendingBoardSaves.add(version);
   return withScoresLock(() => {
-    if (boardChanged && pendingBoardSaveVersion === version) pendingBoardSaveVersion = -1;
+    if (boardChanged) pendingBoardSaves.delete(version);
     const stored = readNewerScores();
     if (stored) {
       // A missed reset or site-data clear must not be undone by a non-board-change update (such as toggling highlights).
@@ -721,7 +719,7 @@ function celebrate({ count, piece, mode, fen, version, boardChanged }) {
   const open = () => {
     stopWaitingForDialog = null;
     if (gameMode !== mode || selected !== piece || boardVersion !== version || isSuppressed(version, boardChanged) || fen === exampleFen) return;
-    if (!boardChanged || pendingBoardSaveVersion !== version) {
+    if (!pendingBoardSaves.has(version)) {
       const stored = readNewerScores();
       if (stored && !sameGeneration(scores, stored)) {
         markRemoteReset(version);

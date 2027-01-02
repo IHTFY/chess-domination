@@ -779,7 +779,8 @@ test('queued saves and delayed Results stay suppressed across lock-held resets',
     await page.click('#dominationBtn');
     await page.waitForTimeout(600);
     await expect(page.locator('#solvedPanel')).toBeHidden();
-    // Delayed Results check also adopts the reset scores before the lock releases.
+    // Delayed Results check also adopts the reset scores before the lock releases; check MAX where rooks had 8.
+    await page.click('#nonAttackingBtn');
     await page.click('#statsBtn');
     await expect(page.locator('#rookBest')).toHaveText('–');
     await page.keyboard.press('Escape');
@@ -789,7 +790,6 @@ test('queued saves and delayed Results stay suppressed across lock-held resets',
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('scores')).MIN.R.pb)).toBe(64);
 
   // 4. Solve a board, open Scores before Results opens, miss a reset, then close Scores: Results stays hidden.
-  await page.click('#nonAttackingBtn');
   await page.click('#clearBtn');
   await page.getByRole('button', { name: 'Place queen', exact: true }).click();
   await page.evaluate(() => {
@@ -806,6 +806,27 @@ test('queued saves and delayed Results stay suppressed across lock-held resets',
   await expect(page.locator('#solvedPanel')).toBeHidden();
   await page.click('#statsBtn');
   await expect(page.locator('#queenBest')).toHaveText('–');
+  await page.keyboard.press('Escape');
+
+  // 5. Remote reset notice arriving while a post-reset solve is still queued keeps its Results and score.
+  await page.click('#clearBtn');
+  await holdLock();
+  try {
+    await page.evaluate(() => {
+      document.querySelector('#board').setPosition({
+        a1: 'wQ', b5: 'wQ', c8: 'wQ', d6: 'wQ', e3: 'wQ', f7: 'wQ', g2: 'wQ', h4: 'wQ',
+      }, false);
+    });
+    await writeReset(5, 'reset-before-pending-solve');
+    await page.evaluate(() => {
+      const value = localStorage.getItem('scores');
+      window.dispatchEvent(new StorageEvent('storage', { key: 'scores', newValue: value, storageArea: localStorage }));
+    });
+  } finally {
+    await releaseLock();
+  }
+  await expect(page.locator('#solvedPanel')).toBeVisible();
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('scores')).MAX.Q.pb)).toBe(8);
 });
 
 test('two tabs keep each other\'s records, and a reset in one reaches the other', async ({ context }) => {
