@@ -423,6 +423,11 @@ let sound = readBoolean('soundMode');
 setAdSound(sound);
 let hints = readBoolean('hilight');
 let latestPosition = {};
+let latestFen = objToFen(latestPosition);
+let boardVersion = 0;
+let localResetVersion = -1;
+let remoteResetVersion = -1;
+const pendingBoardSaves = new Set();
 let focusedSquare = 'a1';
 let gesture = null;
 let dragging = false;
@@ -584,6 +589,28 @@ function renderScores(pos) {
     ? '+ means extra pieces above the minimum.' : '− means missing pieces below the maximum.');
 }
 
+function markLocalReset() {
+  localResetVersion = boardVersion;
+  cancelCompletion();
+  solvedBoard = null;
+}
+
+function markRemoteReset(version = boardVersion) {
+  // Any board-changing save still waiting to enter the lock will run after this remote reset
+  // and belongs to the new generation, so only suppress versions before the earliest pending save.
+  let cutoff = version;
+  for (const pending of pendingBoardSaves) cutoff = Math.min(cutoff, pending - 1);
+  remoteResetVersion = Math.max(remoteResetVersion, cutoff);
+  if (cutoff === boardVersion) {
+    cancelCompletion();
+    solvedBoard = null;
+  }
+}
+
+function isSuppressed(version, boardChanged) {
+  return version <= localResetVersion || (!boardChanged && version <= remoteResetVersion);
+}
+
 function takeScores(next) {
   if (next.cleared && !scores.cleared) clearNoticeDue = true;
   scores = next;
@@ -598,15 +625,20 @@ function readNewerScores() {
   return stored;
 }
 
-function mergeStoredScores() {
-  const stored = readNewerScores();
-  if (stored) takeScores(mergeScores(scores, stored));
-}
-
-function saveScores(record) {
+function saveScores(record, { boardChanged, version }) {
+  if (boardChanged) pendingBoardSaves.add(version);
   return withScoresLock(() => {
-    mergeStoredScores();
-    if (record) {
+    if (boardChanged) pendingBoardSaves.delete(version);
+    const stored = readNewerScores();
+    if (stored) {
+      // A missed reset or site-data clear must not be undone by a non-board-change update (such as toggling highlights).
+      if (!boardChanged && !sameGeneration(scores, stored)) {
+        markRemoteReset(version);
+        record = null;
+      }
+      takeScores(mergeScores(scores, stored));
+    }
+    if (record && !isSuppressed(version, boardChanged)) {
       const { mode, piece, count } = record;
       scores[mode][piece].pb = Math[mode.toLowerCase()](scores[mode][piece].pb, count);
     }
@@ -621,20 +653,25 @@ function saveScores(record) {
 }
 
 function updateStats(pos) {
-  latestPosition = pos;
   const fen = objToFen(pos);
+  const boardChanged = fen !== latestFen;
+  latestPosition = pos;
+  latestFen = fen;
+  if (boardChanged) boardVersion++;
+  const version = boardVersion;
   const counts = countPieces(pos);
   const types = pieces.filter(piece => counts[piece] > 0);
   const issues = findIssues(pos, gameMode);
   const valid = types.length === 1 && issues.length === 0;
   const count = Object.keys(pos).length;
   const target = scores[gameMode][selected].wr;
-  // The example stays the example only until the board differs from it, so a cleared or edited board is the player's.
+  // The example board stays unrecorded only until the board differs from it.
   if (fen !== exampleFen) exampleFen = null;
-  // An example is shown, not solved, so it never records a best.
-  const record = valid && !isEmpty(pos) && fen !== exampleFen
+  // An example or a board already showing during Reset scores never records a best.
+  const isUnrecorded = isSuppressed(version, boardChanged) || fen === exampleFen;
+  const record = valid && !isEmpty(pos) && !isUnrecorded
     ? { mode: gameMode, piece: types[0], count: counts[types[0]] } : null;
-  saveScores(record);
+  saveScores(record, { boardChanged, version });
   writeStored('gameMode', gameMode);
   animateNumber($('pieceCount'), count);
   animateNumber($('optimalCount'), target);
@@ -658,12 +695,12 @@ function updateStats(pos) {
   else if (gameMode === 'MAX' && issues.length) $('hint').textContent = 'Some pieces are attacking. Tap a piece to remove it.';
   else $('hint').textContent = `Tap or drag to place a ${names[selected].toLowerCase()}. Tap again to remove it.`;
   highlight(hints ? issues : [], gameMode);
-  const solved = valid && count === target && fen !== exampleFen;
+  const solved = valid && count === target && !isUnrecorded;
   const nextSolvedBoard = solved ? `${gameMode}-${selected}-${fen}` : null;
   if (nextSolvedBoard !== solvedBoard) {
     cancelCompletion();
     solvedBoard = nextSolvedBoard;
-    if (solved) celebrate({ count, piece: selected, mode: gameMode, fen });
+    if (solved) celebrate({ count, piece: selected, mode: gameMode, fen, version, boardChanged });
   }
   renderScores(pos);
   queueMicrotask(() => board.updateComplete.then(decorateBoard));
@@ -677,11 +714,20 @@ function cancelCompletion() {
 
 // A board the player solved opens the results screen that carries the ad. Examples don't.
 // While a dialog is open the results wait for it to close, if the board is still the solved one.
-function celebrate({ count, piece, mode, fen }) {
+function celebrate({ count, piece, mode, fen, version, boardChanged }) {
   const key = `${mode}-${piece}-${count}-${++solves}`;
   const open = () => {
     stopWaitingForDialog = null;
-    if (gameMode !== mode || selected !== piece || board.fen() !== fen || fen === exampleFen) return;
+    if (gameMode !== mode || selected !== piece || boardVersion !== version || isSuppressed(version, boardChanged) || fen === exampleFen) return;
+    if (!pendingBoardSaves.has(version)) {
+      const stored = readNewerScores();
+      if (stored && !sameGeneration(scores, stored)) {
+        markRemoteReset(version);
+        takeScores(mergeScores(scores, stored));
+        renderScores(board.position);
+        return;
+      }
+    }
     if (!results.hidden) return;
     const dialog = document.querySelector('dialog[open]');
     if (dialog) {
@@ -1039,6 +1085,7 @@ $('resetBtn').addEventListener('click', () => $('resetConfirm').showModal());
 $('cancelReset').addEventListener('click', () => $('resetConfirm').close());
 $('confirmReset').addEventListener('click', () => {
   $('resetConfirm').close();
+  markLocalReset();
   withScoresLock(() => {
     const base = readScores() ?? resetBase ?? scores;
     const resets = Math.max(scores.resets, base.resets) + 1;
@@ -1072,6 +1119,7 @@ addEventListener('storage', event => {
   if (isClear && (!current || current.cleared)) {
     // While storage can't be read, it may still hold the scores from before a reset, so that reset stays pending.
     if (current) resetBase = null;
+    markRemoteReset();
     scores = clearedScores();
     clearNoticeDue = false;
   } else {
@@ -1080,6 +1128,7 @@ addEventListener('storage', event => {
     const merges = scores.generation
       ? scores.generation === stored.generation
       : scores.cleared && isCurrentSave;
+    if (!merges || !sameGeneration(scores, stored)) markRemoteReset();
     takeScores(merges ? mergeScores(scores, stored) : stored);
   }
   renderScores(board.position);
@@ -1087,7 +1136,11 @@ addEventListener('storage', event => {
 // A tab restored from the page cache missed any storage events while it was away.
 addEventListener('pageshow', event => {
   if (!event.persisted) return;
-  mergeStoredScores();
+  const stored = readNewerScores();
+  if (stored) {
+    if (!sameGeneration(scores, stored)) markRemoteReset();
+    takeScores(mergeScores(scores, stored));
+  }
   renderScores(board.position);
   // With storage blocked, this tab keeps the theme it has.
   try { window.setTheme(localStorage.getItem('theme')); } catch { return; }

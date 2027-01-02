@@ -617,6 +617,218 @@ test('reset asks first, and keeping the scores changes nothing', async ({ page }
   await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('scores')).MAX.Q.pb)).toBe(0);
 });
 
+test('toggling highlights after Reset scores does not re-record the solved board still showing', async ({ page }) => {
+  await ready(page);
+  await page.getByRole('button', { name: 'Place queen', exact: true }).click();
+  await placeQueens(page, ['a1', 'b5', 'c8', 'd6', 'e3', 'f7', 'g2', 'h4']);
+  await expect(page.locator('#solvedPanel')).toBeVisible();
+  await page.locator('#backBtn').focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#solvedPanel')).toBeHidden();
+  await page.click('#statsBtn');
+  await expect(page.locator('#queenBest')).toHaveText('8');
+  await page.click('#resetBtn');
+  await page.click('#confirmReset');
+  await expect(page.locator('#queenBest')).toHaveText('–');
+  await page.keyboard.press('Escape');
+  await page.click('#highlightSwitch');
+  await expect(page.locator('#highlightSwitch')).toHaveAttribute('aria-pressed', 'false');
+  await page.click('#dominationBtn');
+  await page.click('#nonAttackingBtn');
+  // Wait past the 500 ms celebration delay so a regressed celebrate() would open Results.
+  await page.waitForTimeout(600);
+  await expect(page.locator('#solvedPanel')).toBeHidden();
+  await page.click('#statsBtn');
+  await expect(page.locator('#queenBest')).toHaveText('–');
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('scores')).MAX.Q.pb)).toBe(0);
+});
+
+test('a reset in another tab or missed before pageshow is not undone by toggling highlights on a solved board', async ({ context }) => {
+  await context.route(/^https?:\/\/(?!127\.0\.0\.1:8765(?:\/|$))/, route => route.abort());
+  const first = await context.newPage();
+  const second = await context.newPage();
+  await ready(first);
+  await ready(second);
+  const queens = ['a1', 'b5', 'c8', 'd6', 'e3', 'f7', 'g2', 'h4'];
+  const waitScoresLock = () => first.evaluate(() => navigator.locks.request('chess-domination-scores', () => {}));
+  const solveAndReturn = async () => {
+    await first.click('#clearBtn');
+    await expect.poll(() => first.evaluate(() => Object.keys(document.querySelector('#board').position).length)).toBe(0);
+    await first.getByRole('button', { name: 'Place queen', exact: true }).click();
+    await placeQueens(first, queens);
+    await expect(first.locator('#solvedPanel')).toBeVisible();
+    await first.locator('#backBtn').focus();
+    await first.keyboard.press('Enter');
+    await expect(first.locator('#solvedPanel')).toBeHidden();
+    await expect.poll(() => first.evaluate(() => JSON.parse(localStorage.getItem('scores')).MAX.Q.pb)).toBe(8);
+  };
+  const writeReset = (resets, generation) => first.evaluate(({ resets: count, generation: id }) => {
+    localStorage.setItem('scores', JSON.stringify({
+      resets: count,
+      generation: id,
+      MAX: { K: { pb: 0, wr: 16 }, Q: { pb: 0, wr: 8 }, R: { pb: 0, wr: 8 }, B: { pb: 0, wr: 14 }, N: { pb: 0, wr: 32 }, P: { pb: 0, wr: 32 } },
+      MIN: { K: { pb: 64, wr: 9 }, Q: { pb: 64, wr: 5 }, R: { pb: 64, wr: 8 }, B: { pb: 64, wr: 8 }, N: { pb: 64, wr: 12 }, P: { pb: 64, wr: 28 } },
+    }));
+  }, { resets, generation });
+
+  await solveAndReturn();
+  await second.click('#statsBtn');
+  await second.click('#resetBtn');
+  await second.click('#confirmReset');
+  await expect.poll(() => first.evaluate(() => JSON.parse(localStorage.getItem('scores')).MAX.Q.pb)).toBe(0);
+  await first.click('#highlightSwitch');
+  await expect(first.locator('#highlightSwitch')).toHaveAttribute('aria-pressed', 'false');
+  await waitScoresLock();
+  await first.click('#statsBtn');
+  await expect(first.locator('#queenBest')).toHaveText('–');
+  expect(await first.evaluate(() => JSON.parse(localStorage.getItem('scores')).MAX.Q.pb)).toBe(0);
+  await first.keyboard.press('Escape');
+
+  // Rebuild so the board is recorded again, then simulate a missed reset before toggling highlights.
+  await solveAndReturn();
+  await writeReset(2, 'missed-event');
+  await first.click('#highlightSwitch');
+  await expect(first.locator('#highlightSwitch')).toHaveAttribute('aria-pressed', 'true');
+  await waitScoresLock();
+  expect(await first.evaluate(() => JSON.parse(localStorage.getItem('scores')).MAX.Q.pb)).toBe(0);
+
+  // Rebuild again, then simulate a reset before pageshow restore followed by a highlight toggle.
+  await solveAndReturn();
+  await writeReset(3, 'pageshow-reset');
+  await first.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+  await first.click('#highlightSwitch');
+  await expect(first.locator('#highlightSwitch')).toHaveAttribute('aria-pressed', 'false');
+  await waitScoresLock();
+  expect(await first.evaluate(() => JSON.parse(localStorage.getItem('scores')).MAX.Q.pb)).toBe(0);
+});
+
+test('queued saves and delayed Results stay suppressed across lock-held resets', async ({ page }) => {
+  await ready(page);
+  const queens = ['a1', 'b5', 'c8', 'd6', 'e3', 'f7', 'g2', 'h4'];
+  const rooks = ['a1', 'b2', 'c3', 'd4', 'e5', 'f6', 'g7', 'h8'];
+  const holdLock = () => page.evaluate(() => new Promise(acquired => {
+    navigator.locks.request('chess-domination-scores', () => new Promise(release => {
+      window.__releaseScoresLock = release;
+      acquired();
+    }));
+  }));
+  const releaseLock = () => page.evaluate(async () => {
+    window.__releaseScoresLock?.();
+    delete window.__releaseScoresLock;
+    await navigator.locks.request('chess-domination-scores', () => {});
+  });
+  const writeReset = (resets, generation) => page.evaluate(({ resets: count, generation: id }) => {
+    localStorage.setItem('scores', JSON.stringify({
+      resets: count,
+      generation: id,
+      MAX: { K: { pb: 0, wr: 16 }, Q: { pb: 0, wr: 8 }, R: { pb: 0, wr: 8 }, B: { pb: 0, wr: 14 }, N: { pb: 0, wr: 32 }, P: { pb: 0, wr: 32 } },
+      MIN: { K: { pb: 64, wr: 9 }, Q: { pb: 64, wr: 5 }, R: { pb: 64, wr: 8 }, B: { pb: 64, wr: 8 }, N: { pb: 64, wr: 12 }, P: { pb: 64, wr: 28 } },
+    }));
+  }, { resets, generation });
+
+  // 1. Place the solving queen and confirm Reset while the lock is held; toggling highlights must not restore the score.
+  await page.getByRole('button', { name: 'Place queen', exact: true }).click();
+  await placeQueens(page, queens.slice(0, 7));
+  await holdLock();
+  try {
+    await page.evaluate(() => {
+      const board = document.querySelector('#board');
+      board.setPosition({ ...board.position, h4: 'wQ' }, false);
+      document.querySelector('#statsBtn').click();
+    });
+    await page.click('#resetBtn');
+    await page.click('#confirmReset');
+  } finally {
+    await releaseLock();
+  }
+  await page.keyboard.press('Escape');
+  await page.click('#highlightSwitch');
+  await page.evaluate(() => navigator.locks.request('chess-domination-scores', () => {}));
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('scores')).MAX.Q.pb)).toBe(0);
+
+  // 2. Missed cross-tab reset with two queued highlight toggles and a Clear while the lock is held.
+  await page.click('#clearBtn');
+  await placeQueens(page, queens);
+  await expect(page.locator('#solvedPanel')).toBeVisible();
+  await page.locator('#backBtn').focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#solvedPanel')).toBeHidden();
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('scores')).MAX.Q.pb)).toBe(8);
+  await writeReset(2, 'missed-queued-toggles');
+  await holdLock();
+  try {
+    await page.click('#highlightSwitch');
+    await page.click('#highlightSwitch');
+    await page.click('#clearBtn');
+  } finally {
+    await releaseLock();
+  }
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('scores')).MAX.Q.pb)).toBe(0);
+
+  // 3. Missed cross-tab reset with a mode switch on 8 rooks while the lock is held past the 500 ms Results delay.
+  await page.getByRole('button', { name: 'Place rook', exact: true }).click();
+  await placeQueens(page, rooks);
+  await expect(page.locator('#solvedPanel')).toBeVisible();
+  await page.locator('#backBtn').focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#solvedPanel')).toBeHidden();
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('scores')).MAX.R.pb)).toBe(8);
+  await writeReset(3, 'missed-mode-switch');
+  await holdLock();
+  try {
+    await page.click('#dominationBtn');
+    await page.waitForTimeout(600);
+    await expect(page.locator('#solvedPanel')).toBeHidden();
+    // Delayed Results check also adopts the reset scores before the lock releases; check MAX where rooks had 8.
+    await page.click('#nonAttackingBtn');
+    await page.click('#statsBtn');
+    await expect(page.locator('#rookBest')).toHaveText('–');
+    await page.keyboard.press('Escape');
+  } finally {
+    await releaseLock();
+  }
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('scores')).MIN.R.pb)).toBe(64);
+
+  // 4. Solve a board, open Scores before Results opens, miss a reset, then close Scores: Results stays hidden.
+  await page.click('#clearBtn');
+  await page.getByRole('button', { name: 'Place queen', exact: true }).click();
+  await page.evaluate(() => {
+    document.querySelector('#board').setPosition({
+      a1: 'wQ', b5: 'wQ', c8: 'wQ', d6: 'wQ', e3: 'wQ', f7: 'wQ', g2: 'wQ', h4: 'wQ',
+    }, false);
+    document.querySelector('#statsBtn').click();
+  });
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('scores')).MAX.Q.pb)).toBe(8);
+  await page.waitForTimeout(600);
+  await expect(page.locator('#solvedPanel')).toBeHidden();
+  await writeReset(4, 'missed-while-dialog-open');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#solvedPanel')).toBeHidden();
+  await page.click('#statsBtn');
+  await expect(page.locator('#queenBest')).toHaveText('–');
+  await page.keyboard.press('Escape');
+
+  // 5. Remote reset notice arriving while a post-reset solve is still queued keeps its Results and score.
+  await page.click('#clearBtn');
+  await holdLock();
+  try {
+    await page.evaluate(() => {
+      document.querySelector('#board').setPosition({
+        a1: 'wQ', b5: 'wQ', c8: 'wQ', d6: 'wQ', e3: 'wQ', f7: 'wQ', g2: 'wQ', h4: 'wQ',
+      }, false);
+    });
+    await writeReset(5, 'reset-before-pending-solve');
+    await page.evaluate(() => {
+      const value = localStorage.getItem('scores');
+      window.dispatchEvent(new StorageEvent('storage', { key: 'scores', newValue: value, storageArea: localStorage }));
+    });
+  } finally {
+    await releaseLock();
+  }
+  await expect(page.locator('#solvedPanel')).toBeVisible();
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('scores')).MAX.Q.pb)).toBe(8);
+});
+
 test('two tabs keep each other\'s records, and a reset in one reaches the other', async ({ context }) => {
   await context.route(/^https?:\/\/(?!127\.0\.0\.1:8765(?:\/|$))/, route => route.abort());
   const stored = page => page.evaluate(() => JSON.parse(localStorage.getItem('scores')));
