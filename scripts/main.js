@@ -427,6 +427,7 @@ let latestFen = objToFen(latestPosition);
 let boardVersion = 0;
 let localResetVersion = -1;
 let remoteResetVersion = -1;
+let pendingBoardSaveVersion = -1;
 let focusedSquare = 'a1';
 let gesture = null;
 let dragging = false;
@@ -594,10 +595,18 @@ function markLocalReset() {
   solvedBoard = null;
 }
 
-function markRemoteReset() {
-  remoteResetVersion = Math.max(remoteResetVersion, boardVersion);
-  cancelCompletion();
-  solvedBoard = null;
+function markRemoteReset(version = boardVersion) {
+  // If a board-changing save for the current version has not started its lock callback yet,
+  // it will execute after this remote reset and belongs to the new generation.
+  if (version === pendingBoardSaveVersion) {
+    remoteResetVersion = Math.max(remoteResetVersion, version - 1);
+    return;
+  }
+  remoteResetVersion = Math.max(remoteResetVersion, version);
+  if (boardVersion === version) {
+    cancelCompletion();
+    solvedBoard = null;
+  }
 }
 
 function isSuppressed(version, boardChanged) {
@@ -619,16 +628,14 @@ function readNewerScores() {
 }
 
 function saveScores(record, { boardChanged, version }) {
+  if (boardChanged) pendingBoardSaveVersion = version;
   return withScoresLock(() => {
+    if (boardChanged && pendingBoardSaveVersion === version) pendingBoardSaveVersion = -1;
     const stored = readNewerScores();
     if (stored) {
       // A missed reset or site-data clear must not be undone by a non-board-change update (such as toggling highlights).
       if (!boardChanged && !sameGeneration(scores, stored)) {
-        remoteResetVersion = Math.max(remoteResetVersion, version);
-        if (boardVersion === version) {
-          cancelCompletion();
-          solvedBoard = null;
-        }
+        markRemoteReset(version);
         record = null;
       }
       takeScores(mergeScores(scores, stored));
@@ -714,11 +721,12 @@ function celebrate({ count, piece, mode, fen, version, boardChanged }) {
   const open = () => {
     stopWaitingForDialog = null;
     if (gameMode !== mode || selected !== piece || boardVersion !== version || isSuppressed(version, boardChanged) || fen === exampleFen) return;
-    if (!boardChanged) {
+    if (!boardChanged || pendingBoardSaveVersion !== version) {
       const stored = readNewerScores();
       if (stored && !sameGeneration(scores, stored)) {
-        remoteResetVersion = Math.max(remoteResetVersion, version);
-        solvedBoard = null;
+        markRemoteReset(version);
+        takeScores(mergeScores(scores, stored));
+        renderScores(board.position);
         return;
       }
     }
