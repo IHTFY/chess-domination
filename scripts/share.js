@@ -54,16 +54,58 @@ const openSheet = text => navigator.share({ text }).then(
 );
 
 /**
+ * @returns {((commandId: string) => boolean) | null}
+ */
+function execCopyCommand() {
+  if (typeof document === 'undefined') return null;
+  const body = /** @type {HTMLElement | null} */ (document.body);
+  if (!body) return null;
+  const cmd = /** @type {unknown} */ (Reflect.get(document, 'execCommand'));
+  return typeof cmd === 'function' ? /** @type {(commandId: string) => boolean} */ (cmd) : null;
+}
+
+/**
+ * Fallback copy using a temporary readonly textarea when the Clipboard API is unavailable or rejected.
+ * @param {string} text
+ * @returns {'copied' | 'failed'}
+ */
+function copyWithTextarea(text) {
+  const exec = execCopyCommand();
+  if (!exec) return 'failed';
+  const prevFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const el = document.createElement('textarea');
+  el.value = text;
+  el.readOnly = true;
+  el.style.cssText = 'position:fixed;top:0;left:0;opacity:0;font-size:16px;-webkit-user-select:text;user-select:text';
+  document.body.appendChild(el);
+  try {
+    el.focus({ preventScroll: true });
+    el.select();
+    el.setSelectionRange(0, text.length);
+    return exec.call(document, 'copy') ? 'copied' : 'failed';
+  } catch {
+    return 'failed';
+  } finally {
+    el.remove();
+    if (prevFocus) prevFocus.focus({ preventScroll: true });
+  }
+}
+
+/**
  * @param {string} text
  * @returns {Promise<'copied' | 'failed'>}
  */
 async function copy(text) {
   try {
-    await navigator.clipboard.writeText(text);
-    return 'copied';
+    const clipboard = /** @type {Clipboard | undefined} */ (navigator.clipboard);
+    if (typeof clipboard?.writeText === 'function') {
+      await clipboard.writeText(text);
+      return 'copied';
+    }
   } catch {
-    return 'failed';
+    // Fall back to a temporary textarea when the Clipboard API is rejected or loses activation.
   }
+  return copyWithTextarea(text);
 }
 
 /**

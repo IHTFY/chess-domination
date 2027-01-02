@@ -148,3 +148,56 @@ test('a page from before the Share button still starts', async ({ page }) => {
   await expect(page.locator('#shareBtn')).toHaveCount(0);
   expect(errors).toEqual([]);
 });
+
+test('a cross-tab score reset while Results is open does not drop the shared solved count to 0', async ({ page }) => {
+  await page.route(/^https?:\/\/(?!127\.0\.0\.1:8765(?:\/|$))/, route => route.abort());
+  await stub(page, { touch: false, sheet: 'opens' });
+  await page.goto('/');
+  for (const square of eightQueens)
+    await page.getByRole('button', { name: `${square.charAt(0)} ${square.charAt(1)}, empty`, exact: true }).click();
+  await expect(page.locator('#solvedPanel')).toBeVisible();
+
+  // Wait for the solved record to be persisted, then simulate another tab resetting scores while Results stays open.
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('scores') ?? '')).toContain('"Q":{"pb":8');
+  const resetScores = {
+    resets: 1,
+    generation: 'remote-reset',
+    MAX: { K: { pb: 0, wr: 16 }, Q: { pb: 0, wr: 8 }, R: { pb: 0, wr: 8 }, B: { pb: 0, wr: 14 }, N: { pb: 0, wr: 32 }, P: { pb: 0, wr: 32 } },
+    MIN: { K: { pb: 64, wr: 9 }, Q: { pb: 64, wr: 5 }, R: { pb: 64, wr: 8 }, B: { pb: 64, wr: 8 }, N: { pb: 64, wr: 12 }, P: { pb: 64, wr: 28 } },
+  };
+  await page.evaluate((nextRaw) => {
+    const oldValue = localStorage.getItem('scores');
+    localStorage.setItem('scores', nextRaw);
+    window.dispatchEvent(new StorageEvent('storage', { key: 'scores', oldValue, newValue: nextRaw }));
+  }, JSON.stringify(resetScores));
+
+  await page.locator('#shareBtn').click();
+  await expect(page.locator('#shareBtn')).toHaveText('Copied');
+  expect(await logged(page, 'copied')).toMatch(RESULT);
+});
+
+test('when Clipboard API rejects, Share copies the result through the textarea fallback', async ({ page }) => {
+  await page.route(/^https?:\/\/(?!127\.0\.0\.1:8765(?:\/|$))/, route => route.abort());
+  await page.addInitScript(() => {
+    const realMatch = window.matchMedia.bind(window);
+    window.matchMedia = (query) =>
+      query === '(pointer: coarse)' ? /** @type {MediaQueryList} */ ({ matches: false }) : realMatch(query);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: () => Promise.reject(new DOMException('', 'NotAllowedError')) },
+    });
+    document.addEventListener('copy', () => {
+      const active = document.activeElement;
+      const copied = active instanceof HTMLTextAreaElement
+        ? active.value.slice(active.selectionStart, active.selectionEnd)
+        : (window.getSelection()?.toString() ?? '');
+      document.documentElement.dataset.copied = JSON.stringify(copied);
+    });
+  });
+  await page.goto('/');
+  for (const square of eightQueens)
+    await page.getByRole('button', { name: `${square.charAt(0)} ${square.charAt(1)}, empty`, exact: true }).click();
+  await page.locator('#shareBtn').click();
+  await expect(page.locator('#shareBtn')).toHaveText('Copied');
+  expect(await logged(page, 'copied')).toMatch(RESULT);
+});
