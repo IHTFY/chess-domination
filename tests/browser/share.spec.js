@@ -158,32 +158,18 @@ test('a cross-tab score reset while Results is open does not drop the shared sol
   await expect(page.locator('#solvedPanel')).toBeVisible();
 
   // Wait for the solved record to be persisted, then simulate another tab resetting scores while Results stays open.
-  await expect
-    .poll(() =>
-      page.evaluate(() => {
-        /** @type {{ MAX?: { Q?: { pb?: number } } }} */
-        const saved = /** @type {{ MAX?: { Q?: { pb?: number } } }} */ (
-          /** @type {unknown} */ (JSON.parse(localStorage.getItem('scores') ?? '{}'))
-        );
-        return saved.MAX?.Q?.pb;
-      }),
-    )
-    .toBe(8);
-  await page.evaluate(() => {
-    const raw = localStorage.getItem('scores');
-    /** @type {{ resets?: number, generation?: string | null, MAX: Record<string, { pb: number, wr: number }>, MIN: Record<string, { pb: number, wr: number }> }} */
-    const parsed = /** @type {{ resets?: number, generation?: string | null, MAX: Record<string, { pb: number, wr: number }>, MIN: Record<string, { pb: number, wr: number }> }} */ (
-      /** @type {unknown} */ (JSON.parse(raw ?? '{}'))
-    );
-    const reset = structuredClone(parsed);
-    for (const entry of Object.values(reset.MAX)) entry.pb = 0;
-    for (const entry of Object.values(reset.MIN)) entry.pb = 64;
-    reset.resets = (reset.resets ?? 0) + 1;
-    reset.generation = 'remote-reset';
-    const nextRaw = JSON.stringify(reset);
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('scores') ?? '')).toContain('"Q":{"pb":8');
+  const resetScores = {
+    resets: 1,
+    generation: 'remote-reset',
+    MAX: { K: { pb: 0, wr: 16 }, Q: { pb: 0, wr: 8 }, R: { pb: 0, wr: 8 }, B: { pb: 0, wr: 14 }, N: { pb: 0, wr: 32 }, P: { pb: 0, wr: 32 } },
+    MIN: { K: { pb: 64, wr: 9 }, Q: { pb: 64, wr: 5 }, R: { pb: 64, wr: 8 }, B: { pb: 64, wr: 8 }, N: { pb: 64, wr: 12 }, P: { pb: 64, wr: 28 } },
+  };
+  await page.evaluate((nextRaw) => {
+    const oldValue = localStorage.getItem('scores');
     localStorage.setItem('scores', nextRaw);
-    window.dispatchEvent(new StorageEvent('storage', { key: 'scores', oldValue: raw, newValue: nextRaw }));
-  });
+    window.dispatchEvent(new StorageEvent('storage', { key: 'scores', oldValue, newValue: nextRaw }));
+  }, JSON.stringify(resetScores));
 
   await page.locator('#shareBtn').click();
   await expect(page.locator('#shareBtn')).toHaveText('Copied');
