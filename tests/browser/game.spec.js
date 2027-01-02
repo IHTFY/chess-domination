@@ -702,6 +702,86 @@ test('a reset in another tab or missed before pageshow is not undone by toggling
   expect(await first.evaluate(() => JSON.parse(localStorage.getItem('scores')).MAX.Q.pb)).toBe(0);
 });
 
+test('queued saves and delayed Results stay suppressed across lock-held resets', async ({ page }) => {
+  await ready(page);
+  const queens = ['a1', 'b5', 'c8', 'd6', 'e3', 'f7', 'g2', 'h4'];
+  const rooks = ['a1', 'b2', 'c3', 'd4', 'e5', 'f6', 'g7', 'h8'];
+  const holdLock = () => page.evaluate(() => new Promise(acquired => {
+    navigator.locks.request('chess-domination-scores', () => new Promise(release => {
+      window.__releaseScoresLock = release;
+      acquired();
+    }));
+  }));
+  const releaseLock = () => page.evaluate(async () => {
+    window.__releaseScoresLock?.();
+    delete window.__releaseScoresLock;
+    await navigator.locks.request('chess-domination-scores', () => {});
+  });
+  const writeReset = (resets, generation) => page.evaluate(({ resets: count, generation: id }) => {
+    localStorage.setItem('scores', JSON.stringify({
+      resets: count,
+      generation: id,
+      MAX: { K: { pb: 0, wr: 16 }, Q: { pb: 0, wr: 8 }, R: { pb: 0, wr: 8 }, B: { pb: 0, wr: 14 }, N: { pb: 0, wr: 32 }, P: { pb: 0, wr: 32 } },
+      MIN: { K: { pb: 64, wr: 9 }, Q: { pb: 64, wr: 5 }, R: { pb: 64, wr: 8 }, B: { pb: 64, wr: 8 }, N: { pb: 64, wr: 12 }, P: { pb: 64, wr: 28 } },
+    }));
+  }, { resets, generation });
+
+  // 1. Place the solving queen and confirm Reset while the lock is held; toggling highlights must not restore the score.
+  await page.getByRole('button', { name: 'Place queen', exact: true }).click();
+  await placeQueens(page, queens.slice(0, 7));
+  await holdLock();
+  try {
+    await placeQueens(page, queens.slice(7));
+    await page.click('#statsBtn');
+    await page.click('#resetBtn');
+    await page.click('#confirmReset');
+  } finally {
+    await releaseLock();
+  }
+  await page.keyboard.press('Escape');
+  await page.click('#highlightSwitch');
+  await page.evaluate(() => navigator.locks.request('chess-domination-scores', () => {}));
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('scores')).MAX.Q.pb)).toBe(0);
+
+  // 2. Missed cross-tab reset with two queued highlight toggles and a Clear while the lock is held.
+  await page.click('#clearBtn');
+  await placeQueens(page, queens);
+  await expect(page.locator('#solvedPanel')).toBeVisible();
+  await page.locator('#backBtn').focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#solvedPanel')).toBeHidden();
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('scores')).MAX.Q.pb)).toBe(8);
+  await writeReset(2, 'missed-queued-toggles');
+  await holdLock();
+  try {
+    await page.click('#highlightSwitch');
+    await page.click('#highlightSwitch');
+    await page.click('#clearBtn');
+  } finally {
+    await releaseLock();
+  }
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('scores')).MAX.Q.pb)).toBe(0);
+
+  // 3. Missed cross-tab reset with a mode switch on 8 rooks while the lock is held past the 500 ms Results delay.
+  await page.getByRole('button', { name: 'Place rook', exact: true }).click();
+  await placeQueens(page, rooks);
+  await expect(page.locator('#solvedPanel')).toBeVisible();
+  await page.locator('#backBtn').focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#solvedPanel')).toBeHidden();
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('scores')).MAX.R.pb)).toBe(8);
+  await writeReset(3, 'missed-mode-switch');
+  await holdLock();
+  try {
+    await page.click('#dominationBtn');
+    await page.waitForTimeout(600);
+    await expect(page.locator('#solvedPanel')).toBeHidden();
+  } finally {
+    await releaseLock();
+  }
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('scores')).MIN.R.pb)).toBe(64);
+});
+
 test('two tabs keep each other\'s records, and a reset in one reaches the other', async ({ context }) => {
   await context.route(/^https?:\/\/(?!127\.0\.0\.1:8765(?:\/|$))/, route => route.abort());
   const stored = page => page.evaluate(() => JSON.parse(localStorage.getItem('scores')));
